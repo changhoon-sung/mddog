@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn the_open_command_leads_its_own_process_group() {
-        let argv = ["sh", "-c", "[ \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\" ] || exit 7"].map(String::from);
+        let argv = ["sh", "-c", "kill -0 -$$ 2>/dev/null || exit 7"].map(String::from);
         assert_eq!(run_for(&argv, std::time::Duration::from_secs(10), true), Ok(()));
     }
 
