@@ -17,11 +17,10 @@ export function homeOptions(): Omit<HomeLayoutProps, 'children'> {
     links: [
       { text: 'Docs', url: '/docs' },
       { text: 'Features', url: '/#features', active: 'none' },
-      { text: 'Themes', url: '/#themes', active: 'none' },
       { text: 'Releases', url: `https://github.com/${gitConfig.user}/${gitConfig.repo}/releases`, external: true },
     ],
     // Fit the nav content to the page column: max-w-6xl with px-4 sm:px-6.
     className:
-      '[--fd-layout-width:var(--container-6xl)] sm:[&_#nd-nav_.h-14]:px-6 lg:[&_#nd-nav_.h-14>.flex-1]:-me-1.5',
+      'lp-nav [--fd-layout-width:var(--container-6xl)] sm:[&_#nd-nav_.h-14]:px-6 lg:[&_#nd-nav_.h-14>.flex-1]:-me-1.5',
   };
 }

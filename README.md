@@ -30,7 +30,6 @@
 | Diagrams and math drawn as graphics   | ✅    | 🚫                          | Some                |
 | Images                                | ✅    | Some                        | ✅                  |
 | Live reload                           | ✅    | Some                        | ✅                  |
-| Pane in Claude Code                   | ✅    | 🚫                          | 🚫                  |
 
 <sub><em>Compared in November 2026 to terminal viewers like glow, leaf, mdcat, Frogmouth, and rich-cli, and to the built-in Markdown previews in VS Code, Cursor, Zed, and JetBrains IDEs.</em></sub>
 

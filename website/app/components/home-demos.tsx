@@ -18,6 +18,7 @@ import {
   usePointer,
 } from '@/components/mddog-frame';
 import { cn } from '@/lib/cn';
+import { FlowSvg } from '@/components/flow-svg';
 
 function Check({ done }: { done?: boolean }) {
   return (
@@ -33,45 +34,6 @@ function Check({ done }: { done?: boolean }) {
 
 const dogYears =
   '<math display="block"><msub><mi>age</mi><mtext>human</mtext></msub><mo>=</mo><mn>16</mn><mo>&#8289;</mo><mi>ln</mi><mo>&#8289;</mo><mo>(</mo><msub><mi>age</mi><mtext>dog</mtext></msub><mo>)</mo><mo>+</mo><mn>31</mn></math>';
-
-function FlowSvg({ id }: { id: string }) {
-  const node = { className: 'mdd-node' };
-  const edge = { className: 'mdd-edge', strokeWidth: 1.5 };
-  const label = { className: 'mdd-node-label', textAnchor: 'middle', dominantBaseline: 'central' } as const;
-  const marker = (mid: string) => (
-    <defs>
-      <marker id={mid} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 10 5 0 10z" className="mdd-arrow" />
-      </marker>
-    </defs>
-  );
-  return (
-    <>
-      <svg viewBox="0 0 520 64" className="lp-flow-h">
-        {marker(`${id}-h`)}
-        <rect x="2" y="10" width="120" height="44" rx="6" {...node} />
-        <rect x="186" y="10" width="120" height="44" rx="6" {...node} />
-        <rect x="370" y="10" width="148" height="44" rx="6" {...node} />
-        <path d="M122 32h58" {...edge} markerEnd={`url(#${id}-h)`} />
-        <path d="M306 32h58" {...edge} markerEnd={`url(#${id}-h)`} />
-        <text x="62" y="32" fontSize={15} {...label}>Write</text>
-        <text x="246" y="32" fontSize={15} {...label}>Save</text>
-        <text x="444" y="32" fontSize={15} {...label}>mddog reloads</text>
-      </svg>
-      <svg viewBox="0 0 220 236" className="lp-flow-v">
-        {marker(`${id}-v`)}
-        <rect x="40" y="2" width="140" height="48" rx="6" {...node} />
-        <rect x="40" y="94" width="140" height="48" rx="6" {...node} />
-        <rect x="20" y="186" width="180" height="48" rx="6" {...node} />
-        <path d="M110 50v38" {...edge} markerEnd={`url(#${id}-v)`} />
-        <path d="M110 142v38" {...edge} markerEnd={`url(#${id}-v)`} />
-        <text x="110" y="26" fontSize={16} {...label}>Write</text>
-        <text x="110" y="118" fontSize={16} {...label}>Save</text>
-        <text x="110" y="210" fontSize={16} {...label}>mddog reloads</text>
-      </svg>
-    </>
-  );
-}
 
 function FlowDiagram() {
   return (
@@ -174,10 +136,7 @@ export function TourWindow() {
       </div>
       {!open && (
         <button type="button" className="lp-pill lp-pill-soft lp-tour-more" aria-controls={id} onClick={() => setOpen(true)}>
-          See more
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M4 6l4 4 4-4" />
-          </svg>
+          Expand
         </button>
       )}
     </div>

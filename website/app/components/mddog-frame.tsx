@@ -319,7 +319,7 @@ export function usePointer<S extends string>(step: PointerStep<S>) {
       if (step.at === 'center') return setPos({ x: box.width * 0.5, y: box.height * 0.5 });
       const el = targets.current[step.at];
       if (!el) return;
-      const r = el.getBoundingClientRect();
+      const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
       const x = step.frac === undefined ? r.left - box.left + r.width / 2 : r.left - box.left + r.width * step.frac;
       setPos({ x, y: step.bottom ? r.bottom - box.top - 3 : r.top - box.top + r.height / 2 });
     };

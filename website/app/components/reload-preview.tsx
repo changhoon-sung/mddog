@@ -4,14 +4,15 @@ import { cn } from '@/lib/cn';
 import { useEffect, useState } from 'react';
 
 /*
- * Live reload, as two terminal windows side by side: Neovim on the left types a new warning and
+ * Live reload, as one terminal window split in two panes: Neovim on the left types a new warning and
  * saves it with :w, and mddog on the right shows the warning as soon as the file is written. Then it
- * waits and starts again.
+ * waits and starts again. On narrow screens the panes stack.
  */
 
 const VIM_COLS = 34;
 const MDD_COLS = 56;
 const MDD_ROWS = 15;
+const COMPACT_ROWS = 8;
 
 const fileLines: string[] = [];
 
@@ -138,25 +139,38 @@ function useStacked() {
   return stacked;
 }
 
+function PaneHead({ app, file }: { app: string; file: string }) {
+  return (
+    <div className="mdd-pane-head mdd-mono">
+      <span className="mdd-pane-app">{app}</span> {file}
+    </div>
+  );
+}
+
 export function ReloadPreview({ className, pace }: { className?: string; pace?: number }) {
   const compact = useStacked();
-  const rows = compact ? 8 : MDD_ROWS;
-  const [group, inView] = useInView<HTMLDivElement>();
-  const frame = useLoop(steps, pace, inView);
+  const [frame, inView] = useInView<HTMLElement>();
+  const step = useLoop(steps, pace, inView);
   return (
-    <div ref={group} role="group" aria-label={previewLabels.ReloadPreview} className={cn('mdd-reload', compact && 'mdd-reload-compact', className)} data-saved={frame.saved || undefined}>
-      <MddogFrame label="Neovim typing a new warning into plan.md and saving it" command="nvim plan.md" cols={VIM_COLS} rows={compact ? rows : null} bar={null}>
-        <Nvim {...frame} />
-      </MddogFrame>
-      <MddogFrame
-        label="mddog showing plan.md, which reloads when Neovim saves it"
-        command="mdd plan.md"
-        cols={compact ? VIM_COLS : MDD_COLS}
-        rows={rows}
-        bar={<StatusBar left="plan.md" hints={[['?', 'help']]} pos="100%" />}
-      >
-        <Preview {...frame} />
-      </MddogFrame>
-    </div>
+    <MddogFrame
+      ref={frame}
+      label={previewLabels.ReloadPreview}
+      cols={compact ? VIM_COLS : VIM_COLS + MDD_COLS}
+      rows={compact ? 2 * COMPACT_ROWS + 2 : MDD_ROWS + 1}
+      bar={null}
+      className={cn('mdd-reload', compact && 'mdd-reload-compact', className)}
+    >
+      <div className="mdd-split" data-saved={step.saved || undefined}>
+        <div className="mdd-pane" style={{ flex: compact ? 1 : VIM_COLS }}>
+          <PaneHead app="nvim" file="plan.md" />
+          <Nvim {...step} />
+        </div>
+        <div className="mdd-pane mdd-pane-mdd" style={{ flex: compact ? 1 : MDD_COLS }}>
+          <PaneHead app="mdd" file="plan.md" />
+          <Preview {...step} />
+          <StatusBar left="plan.md" hints={[['?', 'help']]} pos="100%" />
+        </div>
+      </div>
+    </MddogFrame>
   );
 }

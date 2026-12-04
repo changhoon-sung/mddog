@@ -19,8 +19,8 @@ export const previewLabels = {
   DiagramButtonsPreview: 'A pointer clicks the expand button on a Mermaid flowchart to show it alone, Esc goes back, then the copy button copies its source',
   LinksPreview: 'A pointer clicks the onboarding guide link in README.md to open docs/onboarding.md, Backspace goes back, then a click on the walk log link opens walk-log.md at its Tuesday heading and Ctrl-o goes back again',
   DetailsPreview: 'A pointer clicks the summary of a details block under Open questions to open it, then clicks again to close it',
-  ReloadPreview: 'Neovim on the left types a new line into plan.md and saves it, and mddog on the right reloads to show the new line',
-  HeadingsPreview: 'Headings 1 to 3 in glow and in mddog. glow puts heading 1 in a colored box and draws headings 2 and 3 at the same size, told apart only by their # signs. mddog draws each heading at its real size',
+  ReloadPreview: 'One terminal split in two panes: Neovim on the left types a new line into plan.md and saves it, and mddog on the right reloads to show the new line',
+  HeadingsPreview: 'Headings 1 to 3 and a Mermaid flowchart in glow and in mddog. glow puts heading 1 in a colored box, draws headings 2 and 3 at the same size told apart only by their # signs, and shows the flowchart as its source text. mddog draws each heading at its real size and the flowchart as a diagram',
   ThemesPreview: 'One page shown in the four built-in themes: Obsidian light and dark, GitHub light and dark',
 } as const;
 

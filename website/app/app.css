@@ -24,7 +24,7 @@
 }
 
 /*
- * The site code font. Allo's x-height is 5.4% taller than Berkeley Mono's
+ * The site code font. The body text's x-height is 5.4% taller than Berkeley Mono's
  * (0.546 vs 0.518 of the em), so this scales Berkeley Mono to match and code
  * sits level with the text around it. The terminal preview keeps the plain
  * 'Berkeley Mono' faces, so its cell grid does not change.
@@ -56,10 +56,24 @@
   font-display: swap;
 }
 
-/* Inline code and code blocks use font-mono. Everything else uses Allo. */
+/*
+ * Code uses font-mono. The mddog wordmark uses font-display.
+ * Everything else uses Helvetica, sized to Allo's x-height (0.546 of the em).
+ */
 @theme {
-  --font-sans: 'Allo', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-display: 'Allo', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Berkeley Mono Code', 'Berkeley Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+body {
+  font-size-adjust: 0.546;
+}
+
+.mdd:not(.lp *),
+.font-display,
+:is(code, pre, kbd) {
+  font-size-adjust: none;
 }
 
 /*
@@ -191,6 +205,26 @@ html > body[data-scroll-locked] {
 /* The first sidebar section has no top margin, so it crowds the logo row. Give it the gap the other sections get, plus a little. */
 :is(#nd-sidebar, #nd-mobile-sidebar) p:first-child:has(> .fd-page-tree-item-name) {
   margin-top: 1.25rem;
+}
+
+.lp-nav #nd-nav :is(a, button) {
+  font-size: 1rem;
+}
+
+.lp-nav #nd-nav .font-display {
+  font-size: 1.125rem;
+}
+
+.lp-nav #nd-nav a[href*='github.com'] {
+  color: var(--color-fd-muted-foreground);
+}
+
+.lp-nav #nd-nav a[href*='github.com']:hover {
+  color: var(--color-fd-accent-foreground);
+}
+
+#nd-sidebar a .font-display {
+  padding-inline-start: 0.5rem;
 }
 
 /* A list in a table cell keeps prose's paragraph margins, so its row is taller than the rest. Drop them. */

@@ -133,8 +133,7 @@ function Hero({ stars }: { stars: number | null }) {
       </h1>
       <div className="lp-actions">
         <Link className="lp-pill lp-pill-cta" to="/docs">
-          Quick start
-          <ArrowIcon />
+          Get started
         </Link>
         <GitHubPill stars={stars} />
       </div>
@@ -185,7 +184,7 @@ function Features() {
         id="lp-features-title"
         title={
           <>
-            <span className="lp-grey">TUI</span> with powerful <span className="lp-grey">GUI-like</span> features
+            <span className="lp-grey">TUI</span> with <span className="lp-grey">GUI-like</span> features
           </>
         }
       />
@@ -232,7 +231,7 @@ function Features() {
         </Card>
       </div>
       <div className="lp-more">
-        <Link className="lp-pill lp-pill-soft lp-pill-sm" to="/docs/markdown">
+        <Link className="lp-link" to="/docs/markdown">
           View all features
           <ArrowIcon />
         </Link>
@@ -249,7 +248,7 @@ function Themes() {
           id="lp-themes-title"
           title={
             <>
-              Highly customizable <span className="lp-grey">themes</span>
+              Built-in &amp; customizable <span className="lp-grey">themes</span>
             </>
           }
         />
@@ -257,7 +256,7 @@ function Themes() {
           <ThemesDemo />
         </div>
         <div className="lp-more">
-          <Link className="lp-pill lp-pill-soft lp-pill-sm" to="/docs/themes">
+          <Link className="lp-link" to="/docs/themes">
             Configure your theme
             <ArrowIcon />
           </Link>
@@ -291,16 +290,20 @@ function Closing({ stars }: { stars: number | null }) {
     </div>
   );
   return (
-    <section className="lp-closing lp-wrap" aria-labelledby="lp-closing-title">
+    <section className="lp-closing lp-wrap" aria-label="Get mddog">
       {cluster(left, 'lp-cluster-left')}
       <div className="lp-closing-body">
-        <h2 id="lp-closing-title" className="lp-display lp-closing-title">
-          The last <span className="lp-grey">terminal</span> <span className="lp-grey">Markdown viewer</span> you need.
-        </h2>
+        <div className="lp-foot-mark">
+          <div className="lp-foot-type">
+            <span className="lp-foot-word font-display" aria-hidden>
+              md<span>dog</span>
+            </span>
+          </div>
+          <img src="/logo.webp" width={496} height={320} alt="The mddog dog, wearing glasses and reading a book" loading="lazy" />
+        </div>
         <div className="lp-actions">
           <Link className="lp-pill lp-pill-cta" to="/docs">
-            Quick start
-            <ArrowIcon />
+            Get started
           </Link>
           <GitHubPill stars={stars} />
         </div>
@@ -326,23 +329,15 @@ function Footer() {
               {l.text}
             </Link>
           ) : (
-            <a key={l.text} href={l.to}>
+            <a key={l.text} href={l.to} target="_blank" rel="noreferrer noopener">
               {l.text}
             </a>
           ),
         )}
       </nav>
-      <div className="lp-foot-mark">
-        <div className="lp-foot-type">
-          <span className="lp-foot-word" aria-hidden>
-            md<span>dog</span>
-          </span>
-          <p className="lp-fine">
-            Logo by <a href="https://instagram.com/daymelon">daymelon</a>
-          </p>
-        </div>
-        <img src="/logo.webp" width={496} height={320} alt="The mddog dog, wearing glasses and reading a book" loading="lazy" />
-      </div>
+      <p className="lp-fine">
+        Logo by <a href="https://instagram.com/daymelon">daymelon</a>
+      </p>
     </footer>
   );
 }
