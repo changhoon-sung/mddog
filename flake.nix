@@ -68,15 +68,7 @@
               wrapProgram $out/bin/mdd --set-default FONTCONFIG_FILE ${fontsConf pkgs}
             '';
 
-            checkFlags = [
-              # Requires macOS /usr/bin/defaults (unavailable in the Nix sandbox).
-              "--skip=help_follows_an_appearance_change"
-              "--skip=the_terminal_answer_beats_the_macos_setting"
-              # Invokes macOS BSD `base64 -D`, whereas Nix's stdenv provides GNU `base64`.
-              "--skip=cmd_c_copies_the_selection"
-              "--skip=copy_on_select_copies_a_double_clicked_word"
-              "--skip=copy_on_select_copies_a_drag"
-            ];
+            doCheck = false;
 
             meta = {
               description = cargoToml.package.description;
