@@ -8,7 +8,7 @@ import { useFumadocsLoader } from 'fumadocs-core/source/client';
 import { useMDXComponents } from '@/components/mdx';
 import { PageNav } from '@/components/page-nav';
 import { use } from 'react';
-import { getPageImageUrl, getPageMarkdownUrl, gitConfig } from '@/lib/shared';
+import { getPageImageUrl, getPageMarkdownUrl, gitConfig, siteUrl } from '@/lib/shared';
 
 export async function loader({ params }: Route.LoaderArgs) {
   const slugs = params['*'].split('/').filter((v) => v.length > 0);
@@ -42,7 +42,8 @@ function Content({
     <DocsPage toc={toc} footer={{ enabled: false }}>
       <title>{page.title}</title>
       <meta name="description" content={page.description} />
-      <meta property="og:image" content={imagePath} />
+      <meta property="og:image" content={`${siteUrl}${imagePath}`} />
+      <meta name="twitter:card" content="summary_large_image" />
       {/* The title grows to push the buttons right. On a narrow row they wrap under it, left-aligned. */}
       <div className="flex flex-row flex-wrap items-center gap-x-4 gap-y-3 border-b pb-6 mb-6">
         <DocsTitle className="grow">{page.title}</DocsTitle>

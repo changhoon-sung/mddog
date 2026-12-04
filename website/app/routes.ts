@@ -4,6 +4,7 @@ export default [
   index('routes/home.tsx'),
   route('docs/*', 'routes/docs.tsx'),
   route('og/docs/*', 'routes/og.docs.tsx'),
+  route('og/home.webp', 'routes/og.home.tsx'),
 
   route('api/search', 'api/search.ts'),
 

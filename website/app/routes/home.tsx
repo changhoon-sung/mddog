@@ -6,7 +6,7 @@ import { ClickDemo, FilePickerDemo, HeroField, LinkLabelsDemo, PACE, SearchDemo,
 import { ReloadPreview } from '@/components/reload-preview';
 import { cn } from '@/lib/cn';
 import { homeOptions } from '@/lib/layout.shared';
-import { gitConfig } from '@/lib/shared';
+import { gitConfig, siteUrl } from '@/lib/shared';
 import type { Route } from './+types/home';
 import './home.css';
 
@@ -34,7 +34,12 @@ export async function loader() {
 }
 
 export function meta() {
-  return [{ title: 'mddog' }, { name: 'description', content: description }];
+  return [
+    { title: 'mddog' },
+    { name: 'description', content: description },
+    { property: 'og:image', content: `${siteUrl}/og/home.webp` },
+    { name: 'twitter:card', content: 'summary_large_image' },
+  ];
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {

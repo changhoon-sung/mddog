@@ -1,7 +1,6 @@
 import type { Route } from './+types/og.docs';
-import { generateOGImage } from 'fumadocs-ui/og/takumi';
 import { source } from '@/lib/source';
-import { appName } from '@/lib/shared';
+import { renderOgImage } from '@/lib/og-image';
 
 export function loader({ params }: Route.LoaderArgs) {
   const slugs = params['*']
@@ -12,10 +11,5 @@ export function loader({ params }: Route.LoaderArgs) {
 
   if (!page) throw new Response(undefined, { status: 404 });
 
-  return generateOGImage({
-    title: page.data.title,
-    description: page.data.description,
-    site: appName,
-    format: 'webp',
-  });
+  return renderOgImage(page.data.title);
 }
