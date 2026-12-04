@@ -25,13 +25,14 @@ flowchart LR
   D --> F["headless: PNG or WebP files"]
 ```
 
-mddog is one Rust binary, `mdd`, for macOS and Linux. It has no library users. It runs in three modes:
+mddog is one Rust binary, `mdd`, for macOS and Linux. It has no library users. It runs in four modes:
 
 | Mode | Started by | What it does |
 |---|---|---|
 | Viewer | `mdd FILE`, `mdd -`, or piped input | Draws the page in the terminal and handles keys and the mouse |
 | File list | `mdd`, `mdd FOLDER`, or Ctrl-p in the viewer | Lists the Markdown files under a folder to pick from |
 | Headless | `mdd --headless COLS [--webp] FILE` | Writes image files and prints JSON, for the Claude Code plugin |
+| Render | `mdd --render OUT --cols N --rows N [--scroll N] FILE` | Writes one screen of the page as a PNG and exits, for a file manager's preview |
 
 The **theme** decides how the page looks. It is one file of tokens: colors, fonts, and a few sizes. A theme can recolor GitHub's look, or switch to a second look modeled on Obsidian. A theme can't change the layout rules. Those are code.
 
@@ -119,6 +120,12 @@ The terminal layer. `term/mod.rs` sets raw mode on `/dev/tty`, probes the termin
 
 **Architecture invariant:** headless mode does not use `viewer`. It calls the `Engine` directly, as the viewer does, and takes the tile limits from `term::kitty`.
 
+### `src/render_once.rs`
+
+`--render` mode, for a file manager's preview, such as yazi's. It draws one screen of the page at a given size and scroll into a PNG, prints the scroll it drew from and the largest scroll, and exits. It follows the file list preview's rules: an offline `Engine`, so web images come only from the cache, the same caps on local images, and no buttons (`Engine::set_still`), since nobody can click them. It reads only regular files, and removes `.part` files that dead runs left next to the output (`sweep::parts`). Unlike that preview, it reads the whole file, since it can scroll to the end.
+
+**API boundary:** the options and the `SCROLL MAX` line on stdout, which the yazi plugin on the website's yazi page reads. Like `--headless`, `--render` is left out of `--help` and the usage docs, since people reach it through the plugin, not by hand.
+
 ### `src/watch.rs`, `src/editor.rs`, `src/error.rs`, `src/tmp.rs`, `src/sweep.rs`, `src/trace.rs`, `src/resume.rs`
 
 Small helpers. `watch` watches a file's folder, so a save done as write-then-rename still counts. `editor` runs `$EDITOR`. `error` turns an I/O error into a short message. `tmp` names and writes private temp files, and reads a temp name's pid back. `sweep` removes temp files that crashed or killed runs left behind, and prunes the remote image cache. `trace` writes the debug log that `MDDOG_TRACE` turns on. `resume` builds the OSC 7577 reports that tell the terminal how to reopen the file or file list shown, and holds the token `main` takes from the environment.
@@ -176,6 +183,7 @@ mddog has no database and never writes the file it shows. It writes:
 - a copy of standard input, removed on exit.
 - tile files for the terminal, which the terminal deletes.
 - headless tiles in a private folder, removed on exit.
+- the `--render` PNG, at the path the caller gives.
 - the error output of each custom `open_command` run, to a private file deleted as soon as it is opened, so the command can still write to it after mddog quits. The default opener's error output goes nowhere, since `xdg-open` can run the browser and its log.
 - the remote image cache.
 

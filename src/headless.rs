@@ -93,7 +93,7 @@ fn encoded(h: Option<ScopedJoinHandle<Result<(), String>>>) -> Result<(), String
     h.map_or(Ok(()), |h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
 }
 
-fn cell_size(scale: f64) -> Option<(u32, u32)> {
+pub fn cell_size(scale: f64) -> Option<(u32, u32)> {
     let tty = std::fs::File::open("/dev/tty").ok()?;
     term::size_of(std::os::fd::AsRawFd::as_raw_fd(&tty)).cell_px(scale)
 }

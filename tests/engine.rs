@@ -739,3 +739,18 @@ fn an_svg_draws_its_dark_styles_under_a_dark_theme() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_still_picture_leaves_out_the_buttons() {
+    let src = "```\nfn main() {}\n```\n";
+    let shot = |still: bool| {
+        let e = engine(src);
+        e.set_still(still);
+        e.snapshot(0.0, 120.0, 2.0, |n| Some(vec![0; n])).unwrap().rgba
+    };
+    let (live, still) = (shot(false), shot(true));
+    let width = 640 * 2;
+    let changed: Vec<usize> = live.chunks(4).zip(still.chunks(4)).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i % width).collect();
+    assert!(!changed.is_empty(), "the copy button was drawn in the still picture");
+    assert!(changed.iter().all(|&x| x > width * 3 / 4), "a still picture changed more than the button corner");
+}

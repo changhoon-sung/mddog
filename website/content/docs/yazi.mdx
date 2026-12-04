@@ -1,0 +1,103 @@
+---
+title: yazi plugin
+description: Preview Markdown files in yazi the way mddog draws them.
+---
+
+The mddog plugin for [yazi](https://yazi-rs.github.io) shows a Markdown file in mddog's style inside yazi's preview pane.
+
+<YaziPreview className="my-6" />
+
+## Install
+
+1. [Install mddog](/docs#install)
+2. Save the plugin as `~/.config/yazi/plugins/mddog.yazi/main.lua`:
+
+   ```lua
+   local M = {}
+
+   function M:peek(job)
+   	local cache = ya.file_cache(job)
+   	if not cache then
+   		return
+   	end
+   	cache = Url(string.format("%s-%dx%d-%d", tostring(cache), job.area.w, job.area.h, job.skip))
+   	if not fs.cha(cache) then
+   		local output, err = Command("mdd")
+   			:arg({
+   				"--render", tostring(cache),
+   				"--cols", tostring(job.area.w),
+   				"--rows", tostring(job.area.h),
+   				"--scroll", tostring(job.skip),
+   				tostring(job.file.path),
+   			})
+   			:output()
+   		if not output then
+   			return ya.preview_widget(job, Err("Failed to start `mdd`, error: %s", err))
+   		elseif not output.status.success then
+   			return ya.preview_widget(job, Err("mdd failed: %s", output.stderr))
+   		end
+   		local scroll = tonumber(output.stdout:match("^(%d+)"))
+   		if scroll and scroll < job.skip then
+   			fs.remove("file", cache)
+   			return ya.emit("peek", { scroll, only_if = job.file.url, upper_bound = true })
+   		end
+   	end
+   	local _, err = ya.image_show(cache, job.area)
+   	ya.preview_widget(job, err)
+   end
+
+   function M:seek(job)
+   	local h = cx.active.current.hovered
+   	if not h or h.url ~= job.file.url then
+   		return
+   	end
+   	local sign = job.units < 0 and -1 or 1
+   	local step = sign * math.max(1, math.floor(math.abs(job.units) * job.area.h / 10))
+   	ya.emit("peek", { math.max(0, cx.active.preview.skip + step), only_if = job.file.url })
+   end
+
+   return M
+   ```
+
+3. Add these settings to `~/.config/yazi/yazi.toml`:
+
+   ```toml
+   [plugin]
+   prepend_previewers = [
+     { url = "*.md", run = "mddog" },
+     { url = "*.markdown", run = "mddog" },
+   ]
+
+   [preview]
+   max_width = 4000
+   max_height = 4000
+   ```
+
+   The `[preview]` limits are needed to let the mddog page fill the pane, which override yazi's defaults that would shrink every preview to 600 by 900 pixels.
+
+4. To open Markdown files in `mdd` when you press `Enter`, also add this to `yazi.toml`:
+
+   ```toml
+   [opener]
+   mddog = [{ run = "mdd %s", block = true, desc = "mddog", for = "unix" }]
+
+   [open]
+   prepend_rules = [
+     { url = "*.md", use = ["mddog", "edit"] },
+     { url = "*.markdown", use = ["mddog", "edit"] },
+   ]
+   ```
+
+## Usage
+
+- Select a Markdown file in yazi to preview it
+- Scroll the preview with `J` and `K`, which move half a pane, or with the mouse wheel, which moves a tenth of a pane
+
+## Limitations
+
+The preview is a picture of the page, so it has some limitations compared to mddog's own preview:
+
+- Each scroll step jumps to a new picture instead of gliding
+- Links don't respond, copy and expand buttons are left out, and a code block or table wider than the pane won't be horizontally scrollable
+- Like the [file list](/docs/file-list) preview, it never downloads web images. A web image shows only if mddog saved it when you last opened the file. Otherwise, it shows its alt text
+- Scrolling in the preview may flash in some terminals like Rex as yazi falls back to an older way of drawing images there

@@ -60,6 +60,7 @@ pub struct Ctx<'a> {
     pub smooth: bool,
     /// Convert the page's sRGB colors to Display P3 pixels.
     pub display_p3: bool,
+    pub buttons: bool,
 }
 
 fn argb(c: &mut Canvas, v: u32, stroke: bool) {
@@ -199,7 +200,7 @@ pub fn render_into(fonts: &mut Fonts, cx: &Ctx, top: f32, h: usize, w: usize, it
         ctx.fill_path();
     }
     for (i, b) in page.buttons.iter().enumerate() {
-        if b.w <= 0.0 || b.y > top + h as f32 || b.y + b.h < top {
+        if !cx.buttons || b.w <= 0.0 || b.y > top + h as f32 || b.y + b.h < top {
             continue;
         }
         draw_button(ctx, cx, b, cx.ov.hover_btn == Some(i), cx.ov.copied_btn == Some(i), z);

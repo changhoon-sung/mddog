@@ -81,6 +81,7 @@ pub struct Engine {
     smooth: bool,
     display_p3: Cell<bool>,
     offline: Cell<bool>,
+    still: Cell<bool>,
     st: RefCell<State>,
 }
 
@@ -146,7 +147,16 @@ impl Engine {
             held: None,
             grip: 0.0,
         };
-        Engine { width: Cell::new(width), max_width: Cell::new(f64::INFINITY), scale: Cell::new(scale), smooth, display_p3: Cell::new(false), offline: Cell::new(false), st: RefCell::new(st) }
+        Engine {
+            width: Cell::new(width),
+            max_width: Cell::new(f64::INFINITY),
+            scale: Cell::new(scale),
+            smooth,
+            display_p3: Cell::new(false),
+            offline: Cell::new(false),
+            still: Cell::new(false),
+            st: RefCell::new(st),
+        }
     }
 
     pub fn load(&self, src: &str, base: &Path, wrap: bool, th: &crate::theme::Theme, callouts: doc::Callouts) {
@@ -259,6 +269,10 @@ impl Engine {
         self.offline.set(on);
     }
 
+    pub fn set_still(&self, on: bool) {
+        self.still.set(on);
+    }
+
     pub fn rescale(&self, scale: f64, width: f64, max_width: f64) {
         let ratio = (scale / self.scale.get()) as f32;
         self.scale.set(scale);
@@ -293,7 +307,7 @@ impl Engine {
         let page = &st.page;
         let items: Vec<u32> = page.items.iter().enumerate().filter(|(_, it)| it.y <= bottom && it.y + it.h >= top - 2.0).map(|(i, _)| i as u32).collect();
         let State { fonts, page, th, ov, .. } = &mut *st;
-        let cx = Ctx { page, th, scale: s, ov, smooth: self.smooth, display_p3: self.display_p3.get() };
+        let cx = Ctx { page, th, scale: s, ov, smooth: self.smooth, display_p3: self.display_p3.get(), buttons: !self.still.get() };
         raster::render_into(fonts, &cx, top, height, width, &items, scale / self.scale.get(), dst);
         Some(Snapshot { width, height, rgba })
     }

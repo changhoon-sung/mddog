@@ -21,6 +21,7 @@ export const previewLabels = {
   DetailsPreview: 'A pointer clicks the summary of a details block under Open questions to open it, then clicks again to close it',
   ReloadPreview: 'One terminal split in two panes: Neovim on the left types a new line into plan.md and saves it, and mddog on the right reloads to show the new line',
   HeadingsPreview: 'Headings 1 to 3 and a Mermaid flowchart in glow and in mddog. glow puts heading 1 in a colored box, draws headings 2 and 3 at the same size told apart only by their # signs, and shows the flowchart as its source text. mddog draws each heading at its real size and the flowchart as a diagram',
+  YaziPreview: 'yazi with the mddog plugin: moving down the file list previews a folder, a TOML file as plain text, and plan.md as mddog draws it. J and K jump the page, Enter on README.md opens it in mdd, and q goes back to yazi',
   ThemesPreview: 'One page shown in the four built-in themes: Obsidian light and dark, GitHub light and dark',
 } as const;
 

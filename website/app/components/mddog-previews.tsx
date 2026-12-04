@@ -820,3 +820,180 @@ export function ClaudeCodePreview({ className }: PreviewProps) {
     </MddogFrame>
   );
 }
+
+type YzEntry = { name: string; dir?: boolean; size: string; perm: string };
+
+const yzParent = ['bark-api', 'goodboy', 'walk-log'];
+
+const yzFiles: YzEntry[] = [
+  { name: 'docs', dir: true, size: '4 items', perm: 'drwxr-xr-x' },
+  { name: 'src', dir: true, size: '9 items', perm: 'drwxr-xr-x' },
+  { name: 'Cargo.toml', size: '412B', perm: '-rw-r--r--' },
+  { name: 'plan.md', size: '1.8K', perm: '-rw-r--r--' },
+  { name: 'README.md', size: '2.4K', perm: '-rw-r--r--' },
+];
+
+type YzStep = { at: number; scroll: number; end?: boolean; full?: boolean; key?: string; keyId?: string; ms: number };
+
+const yzSteps: YzStep[] = [
+  { at: 0, scroll: 0, ms: 1400 },
+  { at: 2, scroll: 0, key: 'j', keyId: 'j1', ms: 1500 },
+  { at: 3, scroll: 0, key: 'j', keyId: 'j2', ms: 2000 },
+  { at: 3, scroll: 1, key: 'J', keyId: 'J1', ms: 1300 },
+  { at: 3, scroll: 2, end: true, key: 'J', keyId: 'J2', ms: 1300 },
+  { at: 3, scroll: 1, key: 'K', keyId: 'K1', ms: 1300 },
+  { at: 4, scroll: 0, key: 'j', keyId: 'j3', ms: 1800 },
+  { at: 4, scroll: 0, full: true, key: 'Enter', keyId: 'enter', ms: 2600 },
+  { at: 4, scroll: 0, key: 'q', keyId: 'q', ms: 1400 },
+  { at: 0, scroll: 0, key: 'gg', keyId: 'gg', ms: 400 },
+];
+
+function PlanPage() {
+  return (
+    <Page>
+      <h1>Bark parser: release plan</h1>
+      <p>The bark parser turns raw barks into incident reports. This plan covers the 2.0 release.</p>
+      <Alert kind="note">
+        <p>The parser now groups barks by squirrel, so one squirrel opens one incident, not twelve.</p>
+      </Alert>
+      <h2>Rollout</h2>
+      <RolloutDiagram />
+      <h2>Goals</h2>
+      <ul className="mdd-tasks">
+        <li>
+          <Check checked />
+          Group barks by squirrel
+        </li>
+        <li>
+          <Check checked />
+          Show the bark count on each incident
+        </li>
+        <li>
+          <Check />
+          Close quiet incidents on their own after 30 minutes
+        </li>
+      </ul>
+      <h2>Risks</h2>
+      <p>Squirrels that move between yards may still open two incidents. The night shift will watch for this in week one.</p>
+      <h2>Timeline</h2>
+      <ul>
+        <li>Week 1: night shift only</li>
+        <li>Week 2: the whole pack, if false alarms stay under five a night</li>
+        <li>Week 3: turn off the old parser</li>
+      </ul>
+      <h2>Open questions</h2>
+      <p>Should a cat count as a squirrel? The night shift says yes. The day shift is not sure.</p>
+    </Page>
+  );
+}
+
+function ReadmePage({ still }: { still?: boolean }) {
+  return (
+    <Page>
+      <h1>goodboy</h1>
+      <p>Counts barks, groups them by cause, and pages the human only when it matters.</p>
+      <h2>Install</h2>
+      <CodeBlock plain button={still ? <></> : undefined}>
+        <Line>cargo install goodboy</Line>
+      </CodeBlock>
+      <h2>Commands</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Command</th>
+            <th>What it does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>goodboy watch</code></td>
+            <td>Listen and log every bark</td>
+          </tr>
+          <tr>
+            <td><code>goodboy report</code></td>
+            <td>Sum up the week</td>
+          </tr>
+        </tbody>
+      </table>
+    </Page>
+  );
+}
+
+function CargoText() {
+  const lines: ReactNode[] = [
+    <>[<span className="mdd-yz-key">package</span>]</>,
+    <><span className="mdd-yz-key">name</span> = <span className="mdd-yz-str">"goodboy"</span></>,
+    <><span className="mdd-yz-key">version</span> = <span className="mdd-yz-str">"2.0.0"</span></>,
+    <><span className="mdd-yz-key">edition</span> = <span className="mdd-yz-str">"2024"</span></>,
+    ' ',
+    <>[<span className="mdd-yz-key">dependencies</span>]</>,
+    <><span className="mdd-yz-key">serde</span> = <span className="mdd-yz-str">"1"</span></>,
+    <><span className="mdd-yz-key">tokio</span> = {'{ '}<span className="mdd-yz-key">version</span> = <span className="mdd-yz-str">"1"</span>, <span className="mdd-yz-key">features</span> = [<span className="mdd-yz-str">"full"</span>] {'}'}</>,
+  ];
+  return (
+    <div className="mdd-yz-text">
+      {lines.map((l, i) => (
+        <div key={i}>{l}</div>
+      ))}
+    </div>
+  );
+}
+
+export function YaziPreview({ className }: PreviewProps) {
+  const [frame, inView] = useInView<HTMLElement>();
+  const { at, scroll, end, full, key, keyId } = useLoop(yzSteps, 1, inView, yzSteps[3]);
+  const hovered = yzFiles[at];
+  return (
+    <MddogFrame ref={frame} label={previewLabels.YaziPreview} command={full ? 'mdd README.md' : 'yazi'} className={className} cols={120} rows={30} bar={full ? <StatusBar left="README.md" /> : null}>
+      {full ? (
+        <ReadmePage />
+      ) : (
+        <div className="mdd-yz mdd-mono">
+          <div className="mdd-yz-cwd">~/goodboy</div>
+          <div className="mdd-yz-parent">
+            {yzParent.map((d) => (
+              <div key={d} className={cn('mdd-yz-dir', d === 'goodboy' && 'mdd-yz-sel')}>
+                {d}
+              </div>
+            ))}
+          </div>
+          <div className="mdd-yz-list">
+            {yzFiles.map((f, i) => (
+              <div key={f.name} className={cn(f.dir && 'mdd-yz-dir', i === at && 'mdd-yz-hover')}>
+                {f.name}
+              </div>
+            ))}
+          </div>
+          <div className="mdd-yz-preview">
+            {hovered.name === 'docs' && (
+              <div>
+                {['images', 'guide.md', 'faq.md', 'changelog.md'].map((n, i) => (
+                  <div key={n} className={cn(i === 0 && 'mdd-yz-dir mdd-yz-under')}>
+                    {n}
+                  </div>
+                ))}
+              </div>
+            )}
+            {hovered.name === 'Cargo.toml' && <CargoText />}
+            {hovered.name.endsWith('.md') && (
+              <div className="mdd-yz-page">
+                <div className="mdd-yz-scroll" data-end={end || undefined} style={{ '--yz-scroll': scroll } as React.CSSProperties}>
+                  {hovered.name === 'plan.md' ? <PlanPage /> : <ReadmePage still />}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="mdd-yz-status">
+            <span className="mdd-yz-mode"> NOR </span>
+            <span className="mdd-yz-size"> {hovered.size} </span>
+            <span> {hovered.name}</span>
+            <span className="mdd-yz-right">
+              {hovered.perm} {at + 1}/{yzFiles.length}{' '}
+            </span>
+          </div>
+        </div>
+      )}
+      <KeyPress id={keyId ?? 'none'} label={key} />
+    </MddogFrame>
+  );
+}

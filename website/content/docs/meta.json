@@ -11,10 +11,12 @@
     "mouse",
     "file-list",
     "reload-and-edit",
-    "claude-code",
     "---Customize---",
     "config",
     "themes",
+    "---Integrations---",
+    "claude-code",
+    "yazi",
     "---Reference---",
     "keys",
     "compatibility"

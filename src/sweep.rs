@@ -21,6 +21,25 @@ fn dead(pid: i32) -> bool {
     pid > 0 && unsafe { libc::kill(pid, 0) } == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
+pub fn parts(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(part_owner) else { continue };
+        let path = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.is_file() && crate::tmp::mine(&meta) && dead(pid) {
+            remove(&path, &meta);
+        }
+    }
+}
+
+pub fn part_name(name: &str, pid: u32) -> String {
+    format!(".{name}.mdd-{pid}.part")
+}
+
+fn part_owner(name: &str) -> Option<i32> {
+    name.strip_prefix('.')?.strip_suffix(".part")?.rsplit_once(".mdd-")?.1.parse().ok()
+}
+
 fn remove(path: &Path, meta: &std::fs::Metadata) {
     let _ = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
 }
@@ -81,5 +100,22 @@ mod tests {
             assert!(kept.exists(), "{}", kept.display());
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn removes_only_the_render_parts_of_gone_runs() {
+        let d = dir("parts");
+        let (gone, live) = (gone_pid(), std::process::id());
+        let stale = d.join(part_name("a-59x43-0", gone as u32));
+        let running = d.join(part_name("a-59x43-0", live));
+        let other = d.join(format!(".a.{gone}.part"));
+        let png = d.join("a-59x43-0");
+        for f in [&stale, &running, &other, &png] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        parts(&d);
+        assert!(!stale.exists());
+        assert!(running.exists() && other.exists() && png.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -34,6 +34,9 @@ fn main() {
     let mut options = true;
     let mut headless: Option<u16> = None;
     let mut webp = false;
+    let mut render: Option<PathBuf> = None;
+    let (mut cols, mut rows, mut scroll, mut dark): (Option<u16>, Option<u16>, Option<u32>, Option<bool>) = (None, None, None, None);
+    let cells = |name: &str, v: Option<String>| v.and_then(|n| n.parse().ok()).filter(|n: &u16| (1..=1000).contains(n)).unwrap_or_else(|| usage(&format!("{name} needs a number from 1 to 1000")));
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,6 +44,21 @@ fn main() {
             "--headless" if options => match args.next().and_then(|n| n.parse().ok()).filter(|&n: &u16| (1..=255).contains(&n)) {
                 Some(n) => headless = Some(n),
                 None => usage("--headless needs a column count from 1 to 255"),
+            },
+            "--render" if options => match args.next().filter(|p| !p.is_empty()) {
+                Some(p) => render = Some(PathBuf::from(p)),
+                None => usage("--render needs a file to write"),
+            },
+            "--cols" if options => cols = Some(cells("--cols", args.next())),
+            "--rows" if options => rows = Some(cells("--rows", args.next())),
+            "--scroll" if options => match args.next().and_then(|n| n.parse().ok()) {
+                Some(n) => scroll = Some(n),
+                None => usage("--scroll needs a row number, 0 or more"),
+            },
+            "--theme" if options => match args.next().as_deref() {
+                Some("dark") => dark = Some(true),
+                Some("light") => dark = Some(false),
+                _ => usage("--theme needs dark or light"),
             },
             "-h" | "--help" if options => {
                 print!("{HELP}");
@@ -68,6 +86,20 @@ fn main() {
     config::load().unwrap_or_else(|e| fail(&format!("config: {e}")));
     if webp && headless.is_none() {
         usage("--webp needs --headless");
+    }
+    if render.is_none() && (cols.is_some() || rows.is_some() || scroll.is_some() || dark.is_some()) {
+        usage("--cols, --rows, --scroll and --theme need --render");
+    }
+    if let Some(out) = render {
+        if headless.is_some() || webp {
+            usage("--render can't go with --headless or --webp");
+        }
+        let (Some(cols), Some(rows)) = (cols, rows) else { usage("--render needs --cols and --rows") };
+        if file.is_empty() || file == "-" {
+            usage("--render needs a file, not standard input");
+        }
+        check_file(Path::new(&file)).unwrap_or_else(|e| fail(&e));
+        std::process::exit(render_once::run(&render_once::Job { file: PathBuf::from(file), out, cols, rows, scroll: scroll.unwrap_or(0), dark }));
     }
     if let Some(cols) = headless {
         if file.is_empty() {

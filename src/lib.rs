@@ -14,6 +14,8 @@ pub mod headless;
 #[doc(hidden)]
 pub mod render;
 #[doc(hidden)]
+pub mod render_once;
+#[doc(hidden)]
 pub mod resume;
 #[doc(hidden)]
 pub mod sweep;
