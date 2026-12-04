@@ -23,6 +23,7 @@ const MIN_PREVIEW_ROWS: u16 = 8;
 /// The list keeps this much, whatever `size` asks.
 const MIN_LIST_COLS: u16 = 40;
 const MIN_LIST_ROWS: u16 = 10;
+const SKIPPED: [&str; 5] = [".git", "node_modules", ".venv", "vendor", "target"];
 
 /// A block of cells, from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +135,8 @@ pub struct Picker {
     pressed: bool,
     pv: ListPreview,
     hidden: bool,
+    all: bool,
+    wake: Option<Sender<Event>>,
 }
 
 /// The folder the list starts from: the git repo that holds `start`, else `cwd`.
@@ -204,29 +207,52 @@ fn read_item(root: &Path, path: PathBuf) -> Option<Item> {
     Some(Item { title: title(&String::from_utf8_lossy(&head)), rel, mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path })
 }
 
-/// Lists the Markdown files under `root` on a thread, skipping hidden and gitignored ones, and
+/// Lists the Markdown files under `root` on a thread, skipping hidden and gitignored ones unless `all`, and
 /// sends them in batches. Each batch also wakes the event loop. It stops once `stop` is set.
-fn walk(root: PathBuf, tx: Sender<(Vec<Item>, bool)>, wake: Sender<Event>, stop: Arc<AtomicBool>) {
+fn walk(root: PathBuf, all: bool, tx: Sender<(Vec<Item>, bool)>, wake: Sender<Event>, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let mut batch = Vec::new();
         let mut sent = Instant::now();
         let mut count = 0;
-        let walker = ignore::WalkBuilder::new(&root).require_git(false).build();
-        for e in walker.flatten() {
-            if count >= CAP || stop.load(Ordering::Relaxed) {
-                break;
-            }
-            if !e.file_type().is_some_and(|t| t.is_file()) || !listed(e.path()) {
-                continue;
-            }
-            let Some(item) = read_item(&root, e.into_path()) else { continue };
-            batch.push(item);
-            count += 1;
-            if sent.elapsed() >= BATCH {
-                if tx.send((std::mem::take(&mut batch), false)).is_err() || wake.send(Event::Listed).is_err() {
-                    return;
+        let mut seen = std::collections::HashSet::new();
+        let mut passes = vec![ignore::WalkBuilder::new(&root).require_git(false).build()];
+        if all {
+            let extra = ignore::WalkBuilder::new(&root)
+                .standard_filters(false)
+                .ignore(true)
+                .parents(true)
+                .filter_entry(|e| {
+                    let dir = e.file_type().is_some_and(|t| t.is_dir());
+                    !dir || e.depth() == 0 || !(SKIPPED.iter().any(|s| e.file_name() == *s) || e.path().join(".git").exists())
+                })
+                .build();
+            passes.push(extra);
+        }
+        'walk: for (pass, walker) in passes.into_iter().enumerate() {
+            for e in walker.flatten() {
+                if count >= CAP || stop.load(Ordering::Relaxed) {
+                    break 'walk;
                 }
-                sent = Instant::now();
+                if !e.file_type().is_some_and(|t| t.is_file()) || !listed(e.path()) {
+                    continue;
+                }
+                let new = match (all, pass) {
+                    (false, _) => true,
+                    (true, 0) => seen.insert(e.path().to_path_buf()),
+                    _ => !seen.contains(e.path()),
+                };
+                if !new {
+                    continue;
+                }
+                let Some(item) = read_item(&root, e.into_path()) else { continue };
+                batch.push(item);
+                count += 1;
+                if sent.elapsed() >= BATCH {
+                    if tx.send((std::mem::take(&mut batch), false)).is_err() || wake.send(Event::Listed).is_err() {
+                        return;
+                    }
+                    sent = Instant::now();
+                }
             }
         }
         let _ = tx.send((batch, true));
@@ -381,6 +407,8 @@ impl Picker {
             pressed: false,
             pv: crate::config::get().file_list.preview,
             hidden: !crate::config::get().file_list.preview.show_by_default,
+            all: false,
+            wake: None,
         }
     }
 
@@ -425,7 +453,8 @@ impl Picker {
         self.pressed = false;
         self.stop.store(true, Ordering::Relaxed);
         self.stop = Arc::default();
-        walk(self.root.clone(), tx, wake, self.stop.clone());
+        self.wake = Some(wake.clone());
+        walk(self.root.clone(), self.all, tx, wake, self.stop.clone());
     }
 
     /// Waits up to `limit` for the walker's first batch, so a small folder shows whole at once.
@@ -538,6 +567,13 @@ impl Picker {
                 self.hidden = !self.hidden;
                 Pick::Redraw
             }
+            Key::Ctrl('g') => {
+                self.all = !self.all;
+                if let Some(wake) = self.wake.clone() {
+                    self.list(wake);
+                }
+                Pick::Redraw
+            }
             Key::Up | Key::Ctrl('p') | Key::WheelUp(..) => self.move_by(-1),
             Key::Down | Key::Ctrl('n') | Key::WheelDown(..) => self.move_by(1),
             Key::PageUp => self.move_by(-page),
@@ -587,16 +623,17 @@ impl Picker {
         for r in 1..=rows {
             out.push_str(&format!("\x1b[{r};1H\x1b[2K"));
         }
+        let with = if self.all { " with ignored" } else { "" };
         let count = if let Some(n) = &self.note {
             term::printable(n)
         } else if !self.done {
-            format!("{} files, listing…", self.items.len())
+            format!("{} files{with}, listing…", self.items.len())
         } else if self.items.len() >= CAP {
-            format!("first {CAP} files")
+            format!("first {CAP} files{with}")
         } else if self.query.is_empty() {
-            format!("{} files", self.items.len())
+            format!("{} files{with}", self.items.len())
         } else {
-            format!("{} of {} files", self.rows.len(), self.items.len())
+            format!("{} of {} files{with}", self.rows.len(), self.items.len())
         };
         let (where_, ww) = tail(&term::printable(&home_short(&self.root)), cols.saturating_sub(term::width(&count) + 4));
         let pad = cols.saturating_sub(ww + term::width(&count) + 2);
@@ -645,7 +682,7 @@ impl Picker {
                 out.push_str(&format!("\x1b[{};2H{line}{}{reset}", at + 1, "─".repeat(cols.saturating_sub(2))));
             }
         }
-        let hints = [("↑↓", "move"), ("Enter", "open"), ("Esc", "back"), ("Ctrl-u", "clear"), ("Ctrl-t", "preview")];
+        let hints = [("↑↓", "move"), ("Enter", "open"), ("Esc", "back"), ("Ctrl-u", "clear"), ("Ctrl-t", "preview"), ("Ctrl-g", "ignored")];
         let mut bottom = String::new();
         let mut bw = 1;
         for (k, l) in hints {
@@ -865,6 +902,16 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn walked(p: &mut Picker) -> Vec<&str> {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !p.done && Instant::now() < until {
+            p.receive();
+        }
+        let mut got: Vec<&str> = p.items.iter().map(|i| i.rel.as_str()).collect();
+        got.sort_unstable();
+        got
+    }
+
     #[test]
     fn walk_skips_hidden_ignored_and_other_files() {
         let dir = std::env::temp_dir().join(format!("mddog-walk-{}", std::process::id()));
@@ -877,14 +924,47 @@ mod tests {
         let (wake, _w) = mpsc::channel();
         let mut p = Picker::new(dir.clone());
         p.list(wake);
-        let until = Instant::now() + Duration::from_secs(5);
-        while !p.done && Instant::now() < until {
-            p.receive();
-        }
-        let mut got: Vec<&str> = p.items.iter().map(|i| i.rel.as_str()).collect();
-        got.sort_unstable();
-        assert_eq!(got, ["a.md", "b.MD", "c.markdown", "sub/g.md"]);
+        assert_eq!(walked(&mut p), ["a.md", "b.MD", "c.markdown", "sub/g.md"]);
         assert!(p.items.iter().all(|i| i.title == "T"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ctrl_g_adds_ignored_and_hidden_files_but_not_dependencies() {
+        let dir = std::env::temp_dir().join(format!("mddog-walk-all-{}", std::process::id()));
+        let files = [
+            "a.md",
+            ".claude/plan.md",
+            "notes/n.md",
+            "node_modules/pkg/README.md",
+            ".venv/lib/README.md",
+            "target/doc/x.md",
+            "vendor/tracked.md",
+            ".git/x.md",
+            "clone/.git/HEAD",
+            "clone/README.md",
+            ".claude/worktrees/w/.git",
+            ".claude/worktrees/w/a.md",
+        ];
+        for f in files {
+            let p = dir.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "# T\n").unwrap();
+        }
+        std::fs::write(dir.join(".gitignore"), "notes/\nnode_modules/\n.venv/\ntarget/\nclone/\n").unwrap();
+        let (wake, _w) = mpsc::channel();
+        let mut p = Picker::new(dir.clone());
+        p.query = "md".into();
+        p.list(wake);
+        assert_eq!(walked(&mut p), ["a.md", "vendor/tracked.md"]);
+        assert_eq!(p.handle(Key::Ctrl('g'), 80, 24), Pick::Redraw);
+        assert_eq!(p.query, "md", "the filter stays");
+        assert_eq!(walked(&mut p), [".claude/plan.md", "a.md", "notes/n.md", "vendor/tracked.md"]);
+        let mut out = String::new();
+        p.draw(&mut out, 100, 24, SystemTime::UNIX_EPOCH, &dark());
+        assert!(out.contains("with ignored"), "the header says ignored files show");
+        p.handle(Key::Ctrl('g'), 80, 24);
+        assert_eq!(walked(&mut p), ["a.md", "vendor/tracked.md"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
