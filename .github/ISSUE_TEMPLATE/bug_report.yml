@@ -1,0 +1,34 @@
+name: Bug report
+description: Report something in mddog that is broken or behaves wrongly.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected. For display problems, add a screenshot.
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      description: Give the terminal name and version. If you use tmux, ssh, or something similar, name that too.
+      placeholder: Ghostty 1.2.0, inside tmux 3.9
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [macOS, Linux]
+  - type: input
+    id: version
+    attributes:
+      label: mddog version
+      description: Run `mdd --version` and paste the output.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce or a sample file
+      description: Attach a small Markdown file that shows the bug, if you can. It makes the bug much easier to fix.
