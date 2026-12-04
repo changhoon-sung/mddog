@@ -22,6 +22,7 @@ pub struct Config {
     pub link_click: Option<String>,
     #[serde(deserialize_with = "open_command")]
     pub open_command: Vec<String>,
+    pub window_title: String,
     pub file_list: FileList,
     #[serde(skip)]
     pub themes: Themes,
@@ -46,6 +47,7 @@ impl Default for Config {
             max_width: MaxWidth(100),
             file_list: FileList::default(),
             open_command: default_open_command(),
+            window_title: "{file}".into(),
             themes,
             unknown: vec![],
             unknown_values: vec![],
@@ -62,6 +64,14 @@ pub struct FileList {
 }
 
 impl Config {
+    pub fn sets_title(&self) -> bool {
+        !self.window_title.is_empty()
+    }
+
+    pub fn title(&self, file: &str) -> Option<String> {
+        self.sets_title().then(|| self.window_title.replace("{file}", file))
+    }
+
     pub fn unknown_notice(&self) -> Option<String> {
         let keys = match &self.unknown[..] {
             [] => None,
@@ -690,6 +700,14 @@ mod tests {
     #[test]
     fn example_is_default() {
         assert_eq!(parse(include_str!("../config.example.toml")).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn window_title() {
+        assert_eq!(parse("").unwrap().title("a.md").as_deref(), Some("a.md"));
+        assert_eq!(parse("window_title = \"{file} - mdd\"\n").unwrap().title("a.md").as_deref(), Some("a.md - mdd"));
+        assert_eq!(parse("window_title = \"mdd\"\n").unwrap().title("a.md").as_deref(), Some("mdd"));
+        assert_eq!(parse("window_title = \"\"\n").unwrap().title("a.md"), None);
     }
 
     #[test]

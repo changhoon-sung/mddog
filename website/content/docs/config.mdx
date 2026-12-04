@@ -17,6 +17,7 @@ open_links = "auto"
 # link_click = "Cmd-click" # unset: your terminal's own click
 open_command = ["open"] # ["xdg-open"] on Linux
 max_width = 100
+window_title = "{file}"
 
 [file_list]
 extensions = ["md", "markdown"]
@@ -144,6 +145,20 @@ max_width = 120
 ```
 
 The value must be 20 or more. To turn the cap off, set a value wider than any window, such as `10000`.
+
+## `window_title`
+
+This value sets what most terminals would show as the tab or pane title. With the default `"{file}"`, mddog sets the title to the name of the open file, like `README.md` if you ran `mdd README.md`.
+
+When you quit, mddog restores the title from the one before it started. Some terminals like Rex don't keep the old title, so they show their own tab name instead.
+
+In this example, the title becomes `README.md - mdd` in a tab:
+
+```toml
+window_title = "{file} - mdd"
+```
+
+Alternatively, you can also set `""` for mddog to leave the title alone.
 
 ## File list extensions
 

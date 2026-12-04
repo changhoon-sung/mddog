@@ -384,9 +384,9 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
         eprintln!("mdd: can't take keys from the terminal: {}", crate::error::io(&e));
         return 1;
     }
-    term::on_panic_restore(tty.saved());
+    term::on_panic_restore(tty.saved(), config::get().sets_title());
     // Pixel mouse reports wait for the probe to say the terminal has them.
-    tty.write(term::enter(false).as_bytes());
+    tty.write(term::enter(false, config::get().sets_title()).as_bytes());
     let mut shown = Shown::new(&config::get().themes);
     let name = if stdin { "standard input".to_string() } else { file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned()) };
     let loader = match picker.as_mut() {
@@ -433,7 +433,7 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
     if let Some(refusal) = refusal {
         drop(loader);
         drop(picker);
-        tty.write(term::leave().as_bytes());
+        tty.write(term::leave(config::get().sets_title()).as_bytes());
         tty.flush();
         tty.restore();
         eprintln!("{}", term::wrap(&refusal, usize::from(tty.size().cols)));
@@ -1786,10 +1786,10 @@ impl Viewer {
         if self.probe.sync {
             frees.push_str(term::SYNC_BEGIN);
         }
-        let title = if self.listing { "mddog" } else { self.name.as_str() };
-        if self.titled != title {
-            frees.push_str(&term::title(title));
-            self.titled = title.to_string();
+        let title = if self.listing { config::get().sets_title().then(|| "mddog".to_string()) } else { config::get().title(&self.name) };
+        if let Some(title) = title.filter(|t| self.titled != *t) {
+            frees.push_str(&term::title(&title));
+            self.titled = title;
         }
         let loader = self.loader.take();
         if loader.is_some() {
@@ -2118,7 +2118,7 @@ impl Viewer {
             pk.free_all(&mut out);
         }
         self.tty.write(out.as_bytes());
-        self.tty.write(term::leave().as_bytes());
+        self.tty.write(term::leave(config::get().sets_title()).as_bytes());
         self.tty.flush();
         self.tty.restore();
         self.pointer = DEFAULT_POINTER;
@@ -2127,7 +2127,7 @@ impl Viewer {
 
     fn enter_screen(&mut self, read: bool) {
         let _ = self.tty.raw();
-        self.tty.write(term::enter(self.probe.pixel_mouse).as_bytes());
+        self.tty.write(term::enter(self.probe.pixel_mouse, config::get().sets_title()).as_bytes());
         self.tty.write(term::BACKGROUND_QUERY.as_bytes());
         self.tty.flush();
         self.titled.clear();
@@ -2386,7 +2386,7 @@ impl Viewer {
             pk.free_all(&mut out);
         }
         self.tty.write(out.as_bytes());
-        self.tty.write(term::leave().as_bytes());
+        self.tty.write(term::leave(config::get().sets_title()).as_bytes());
         self.tty.flush();
         self.tty.restore();
         self.watcher = None;

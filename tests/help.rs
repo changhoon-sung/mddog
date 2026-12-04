@@ -587,6 +587,31 @@ fn the_title_names_the_file_and_comes_back_on_quit() {
 }
 
 #[test]
+fn window_title_fills_in_the_file() {
+    let dir = scratch("title-template");
+    std::fs::write(dir.join("mddog/config.toml"), "window_title = \"{file} - mdd\"\n").unwrap();
+    let Viewer { mut child, out, .. } = open(GFM, 100, &[("XDG_CONFIG_HOME", dir.to_str().unwrap())]);
+    wait_for(&out, 0, b"\x1b]2;gfm.md - mdd\x1b\\");
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_empty_window_title_leaves_the_title_alone() {
+    let dir = scratch("title-off");
+    std::fs::write(dir.join("mddog/config.toml"), "window_title = \"\"\n").unwrap();
+    let Viewer { mut child, mut tty, out } = open(GFM, 100, &[("XDG_CONFIG_HOME", dir.to_str().unwrap())]);
+    wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"q").unwrap();
+    let _ = exits_within(&mut child, LIMIT);
+    let o = out.lock().unwrap().clone();
+    let _ = std::fs::remove_dir_all(&dir);
+    for seq in [&b"\x1b]2;"[..], b"\x1b[22;0t", b"\x1b[23;0t"] {
+        assert!(find(&o, seq).is_none(), "sent {:?} with the title off", String::from_utf8_lossy(seq));
+    }
+}
+
+#[test]
 fn no_tiles_go_to_a_rex_pane_before_it_has_a_real_size() {
     // Rex stretches placed images over the same cells when the real cells come, so a page drawn at the stand-in
     // size flashes too big before it is drawn again.

@@ -446,15 +446,15 @@ pub const CLEAR: &str = "\x1b[H\x1b[J";
 pub const SYNC_BEGIN: &str = "\x1b[?2026h";
 pub const SYNC_END: &str = "\x1b[?2026l";
 
-/// The alternate screen, cleared, with no line wrap and no cursor, and mouse and key reports on. It saves the
-/// window title, which `title` then changes.
-pub fn enter(pixel_mouse: bool) -> String {
-    format!("\x1b[22;0t\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J\x1b[H{MOUSE_ON}{KEYS_ON}{SCHEME_ON}{}", if pixel_mouse { PIXEL_MOUSE_ON } else { "" })
+/// The alternate screen, cleared, with no line wrap and no cursor, and mouse and key reports on. With `title` it
+/// saves the window title, which `title` then changes.
+pub fn enter(pixel_mouse: bool, title: bool) -> String {
+    format!("{}\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J\x1b[H{MOUSE_ON}{KEYS_ON}{SCHEME_ON}{}", if title { "\x1b[22;0t" } else { "" }, if pixel_mouse { PIXEL_MOUSE_ON } else { "" })
 }
 
 /// Undoes `enter`. Rex keeps no saved titles, so an empty title first gives it back its own.
-pub fn leave() -> String {
-    format!("{MOUSE_OFF}{KEYS_OFF}{SCHEME_OFF}\x1b[0m\x1b[2J\x1b[?25h\x1b[?7h\x1b[?1049l\x1b]2;\x1b\\\x1b[23;0t")
+pub fn leave(title: bool) -> String {
+    format!("{MOUSE_OFF}{KEYS_OFF}{SCHEME_OFF}\x1b[0m\x1b[2J\x1b[?25h\x1b[?7h\x1b[?1049l{}", if title { "\x1b]2;\x1b\\\x1b[23;0t" } else { "" })
 }
 
 /// Sets the window title, which terminals such as Rex show on the tab.
@@ -486,11 +486,11 @@ pub fn unlink(out: &mut String, (row, col): (u16, u16), n: u16) {
     out.extend(std::iter::repeat_n(' ', usize::from(n)));
 }
 
-pub fn on_panic_restore(saved: Option<libc::termios>) {
+pub fn on_panic_restore(saved: Option<libc::termios>, title: bool) {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Ok(mut f) = OpenOptions::new().write(true).open("/dev/tty") {
-            let _ = f.write_all(leave().as_bytes());
+            let _ = f.write_all(leave(title).as_bytes());
             let _ = f.flush();
             if let Some(t) = saved {
                 // SAFETY: f is open for this call, and t is the termios tcgetattr filled in.
@@ -913,8 +913,8 @@ mod tests {
 
     #[test]
     fn entering_asks_for_scheme_reports_and_the_scheme() {
-        assert!(enter(false).contains("\x1b[?2031h\x1b[?996n"), "a return from the editor would miss a scheme change");
-        assert!(leave().contains("\x1b[?2031l"));
+        assert!(enter(false, true).contains("\x1b[?2031h\x1b[?996n"), "a return from the editor would miss a scheme change");
+        assert!(leave(true).contains("\x1b[?2031l"));
     }
 
     #[test]
