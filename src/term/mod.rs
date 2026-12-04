@@ -73,6 +73,7 @@ pub enum Refused {
     Tmux,
     Zellij,
     Warp,
+    Otty,
 }
 
 /// Where mddog can't show the page, found before anything goes to the terminal: a tmux without images takes the
@@ -87,6 +88,8 @@ pub fn refused_by_env(var: impl Fn(&str) -> Option<std::ffi::OsString>, tmux_ima
         // Not Warp's own `WARP_*` variables: a herdr server keeps the ones from the terminal it started in, so
         // they would refuse Ghostty attached to a herdr first started in Warp.
         Some(Refused::Warp)
+    } else if var("TERM_PROGRAM").is_some_and(|t| t == "otty") {
+        Some(Refused::Otty)
     } else {
         None
     }
@@ -212,6 +215,10 @@ impl Probe {
     /// Ghostty shows kitty image pixels as Display P3 but cell colors as sRGB, unless `window-colorspace = display-p3`.
     pub fn ghostty(&self) -> bool {
         self.version.starts_with("ghostty")
+    }
+
+    pub fn otty(&self) -> bool {
+        self.version.starts_with("otty(")
     }
 
     pub fn display_p3(&self) -> bool {
@@ -874,6 +881,7 @@ mod tests {
         assert_eq!(env_with(tmux, true), None);
         assert_eq!(env(&[("ZELLIJ", "0")]), Some(Refused::Zellij));
         assert_eq!(env(&[("TERM_PROGRAM", "WarpTerminal")]), Some(Refused::Warp));
+        assert_eq!(env(&[("TERM_PROGRAM", "otty")]), Some(Refused::Otty));
         assert_eq!(env(&[("TERM_PROGRAM", "ghostty")]), None);
     }
 
@@ -1083,6 +1091,12 @@ mod tests {
         assert!(b.is_empty());
         let mut b = "é€".as_bytes().to_vec();
         assert_eq!(parse_keys(&mut b, false), vec![Key::Char('é'), Key::Char('€')]);
+    }
+
+    #[test]
+    fn probe_finds_otty_by_its_version() {
+        assert!(parse_probe(b"\x1bP>|otty(1.6.5)\x1b\\\x1b[?62;4;22c").0.otty());
+        assert!(!parse_probe(b"\x1bP>|ghostty 1.2.0\x1b\\\x1b[?62;22c").0.otty());
     }
 
     #[test]

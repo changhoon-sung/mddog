@@ -45,9 +45,15 @@ pub fn refusal() -> Option<String> {
     Some(match term::refused_by_env(|k| std::env::var_os(k), term::tmux_shows_images)? {
         term::Refused::Tmux => format!("mdd: this tmux doesn't pass images through. mddog needs tmux 3.9 or later, built with images, running in {SUPPORTED}."),
         term::Refused::Zellij => "mdd: mddog doesn't support zellij yet because zellij 0.45 garbles scrolled images (zellij-org/zellij#5573 and #5648). Run mdd outside zellij.".to_string(),
-        term::Refused::Warp => format!("mdd: mddog doesn't support Warp because Warp can't crop images, and mddog crops images to scroll them. Use {SUPPORTED}."),
+        term::Refused::Warp => no_crop("Warp"),
+        term::Refused::Otty => no_crop("Otty"),
     })
 }
+
+fn no_crop(terminal: &str) -> String {
+    format!("mdd: {terminal} doesn't support image cropping, which mddog requires for scrolling. Use {SUPPORTED}.")
+}
+
 /// The longest the input thread waits before it checks `paused` again.
 const INPUT_POLL: Duration = Duration::from_millis(50);
 
@@ -419,6 +425,8 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
     let scheme_due = (!probe.background).then(|| Instant::now() + SCHEME_REASK);
     let refusal = if probe.no_graphics() {
         Some(format!("mdd: this terminal can't show images so it can't show the page. mddog needs the Kitty graphics protocol: use {SUPPORTED}."))
+    } else if probe.otty() {
+        Some(no_crop("Otty"))
     } else {
         crate::render::text::missing_fonts().map(|m| format!("mdd: {m}"))
     };

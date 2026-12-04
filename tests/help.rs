@@ -244,8 +244,8 @@ fn exits_within(child: &mut std::process::Child, limit: Duration) -> Option<bool
 }
 
 #[test]
-fn tmux_zellij_and_warp_are_refused_before_any_escape() {
-    for (env, why) in [(("TMUX", "/tmp/tmux-1/default,1,0"), "tmux"), (("ZELLIJ", "0"), "zellij"), (("TERM_PROGRAM", "WarpTerminal"), "Warp")] {
+fn tmux_zellij_warp_and_otty_are_refused_before_any_escape() {
+    for (env, why) in [(("TMUX", "/tmp/tmux-1/default,1,0"), "tmux"), (("ZELLIJ", "0"), "zellij"), (("TERM_PROGRAM", "WarpTerminal"), "Warp"), (("TERM_PROGRAM", "otty"), "Otty")] {
         let Viewer { mut child, out, .. } = open(GFM, 80, &[env]);
         wait_for(&out, 0, why.as_bytes());
         let exit = exits_within(&mut child, LIMIT);
@@ -254,6 +254,16 @@ fn tmux_zellij_and_warp_are_refused_before_any_escape() {
         // tmux takes the probe's graphics query as the pane title, so nothing may go out before the refusal.
         assert!(find(&out.lock().unwrap(), b"\x1b").is_none(), "{why} got an escape sequence");
     }
+}
+
+#[test]
+fn otty_found_by_its_version_is_refused() {
+    let reply = b"\x1b[6;38;18t\x1bP>|otty(1.6.5)\x1b\\\x1b_Gi=4001;OK\x1b\\\x1b_Gi=4002;OK\x1b\\\x1b_Gi=4003;OK\x1b\\\x1b[?62;4;22c".to_vec();
+    let Viewer { mut child, out, .. } = start_replying(env!("CARGO_BIN_EXE_mdd").as_ref(), &[GFM], None, 80, (18, 38), reply, &[], false);
+    wait_for(&out, 0, b"Otty doesn't support image cropping");
+    let exit = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    assert_eq!(exit, Some(false), "Otty wasn't refused");
 }
 
 /// A `PATH` that finds a fake `tmux` running `script` first.
