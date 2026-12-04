@@ -45,6 +45,66 @@ fn fontdb() -> Arc<usvg::fontdb::Database> {
     .clone()
 }
 
+#[cfg(not(target_os = "macos"))]
+fn resolver() -> usvg::FontResolver<'static> {
+    usvg::FontResolver::default()
+}
+
+#[cfg(target_os = "macos")]
+fn nearest(db: &usvg::fontdb::Database, family: &str, (weight, style): (u16, usvg::fontdb::Style), used: &[usvg::fontdb::ID], c: char) -> Option<usvg::fontdb::ID> {
+    db.faces()
+        .filter(|f| !used.contains(&f.id) && f.families.first().is_some_and(|(n, _)| n == family) && crate::render::text::has_char(&f.post_script_name, c))
+        .min_by_key(|f| (f.style != style, f.weight.0.abs_diff(weight)))
+        .map(|f| f.id)
+}
+
+#[cfg(target_os = "macos")]
+fn resolver() -> usvg::FontResolver<'static> {
+    let pick = usvg::FontResolver::default_font_selector();
+    let select_font: usvg::FontSelectionFn<'static> = Box::new(move |font, db| {
+        let id = pick(font, db)?;
+        let style = match font.style() {
+            usvg::FontStyle::Normal => usvg::fontdb::Style::Normal,
+            usvg::FontStyle::Italic => usvg::fontdb::Style::Italic,
+            usvg::FontStyle::Oblique => usvg::fontdb::Style::Oblique,
+        };
+        let weight = usvg::fontdb::Weight(font.weight());
+        let face = db.face(id)?;
+        if face.weight == weight && face.style == style {
+            return Some(id);
+        }
+        let same = |f: &usvg::fontdb::FaceInfo| f.post_script_name == face.post_script_name && f.index == face.index && f.weight == weight && f.style == style;
+        if let Some(f) = db.faces().find(|f| same(f)) {
+            return Some(f.id);
+        }
+        let info = usvg::fontdb::FaceInfo { id: usvg::fontdb::ID::dummy(), weight, style, ..face.clone() };
+        Some(Arc::make_mut(db).push_face_info(info))
+    });
+    let first = usvg::FontResolver::default_fallback_selector();
+    let select_fallback: usvg::FallbackSelectionFn<'static> = Box::new(move |c, used, db| {
+        let want = used.first().and_then(|&id| db.face(id)).map(|f| (f.weight.0, f.style));
+        let cjk = crate::render::text::cjk(c);
+        if !cjk && let Some(id) = first(c, used, db) {
+            let family = db.face(id).and_then(|f| f.families.first()).map(|(n, _)| n.clone()).unwrap_or_default();
+            return want.and_then(|w| nearest(db, &family, w, used, c)).or(Some(id));
+        }
+        if let Some((paths, family)) = crate::render::text::fallback_font(c) {
+            let loaded = |db: &usvg::fontdb::Database| db.faces().find(|f| f.families.iter().any(|(n, _)| *n == family)).and_then(|f| f.families.first()).map(|(n, _)| n.clone());
+            if loaded(db).is_none() {
+                let db = Arc::make_mut(db);
+                for p in paths {
+                    db.load_font_source(usvg::fontdb::Source::File(p));
+                }
+            }
+            if let Some(id) = loaded(db).zip(want).and_then(|(f, w)| nearest(db, &f, w, used, c)) {
+                return Some(id);
+            }
+        }
+        if cjk { first(c, used, db) } else { None }
+    });
+    usvg::FontResolver { select_font, select_fallback }
+}
+
 pub fn warm() {
     fontdb();
 }
@@ -82,7 +142,7 @@ pub fn svg_tree(data: &[u8]) -> Option<usvg::Tree> {
     let family = if cfg!(target_os = "macos") { "Helvetica" } else { system_font() };
     // An image inside an SVG draws only from a data URL.
     let images = usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) };
-    let o = usvg::Options { fontdb: fontdb(), font_family: family.into(), image_href_resolver: images, ..usvg::Options::default() };
+    let o = usvg::Options { fontdb: fontdb(), font_family: family.into(), image_href_resolver: images, font_resolver: resolver(), ..usvg::Options::default() };
     usvg::Tree::from_data(data, &o).ok()
 }
 
@@ -341,6 +401,91 @@ pub fn render_view(t: &usvg::Tree, w: u32, h: u32, z: f32, x: f32, y: f32) -> Op
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fallback_keeps_the_language_order_and_the_text_font() {
+        let tree = super::svg_tree("<svg xmlns=\"http://www.w3.org/2000/svg\"><text y=\"20\">한국어</text><text y=\"40\">中文</text><text y=\"60\">Hello \u{e000}</text></svg>".as_bytes()).unwrap();
+        let mut faces = vec![];
+        for node in tree.root().children() {
+            if let resvg::usvg::Node::Text(t) = node {
+                for g in t.layouted().iter().flat_map(|s| s.positioned_glyphs.iter()) {
+                    faces.push((g.text.clone(), tree.fontdb().face(g.font).map(|f| f.families[0].0.clone()).unwrap_or_default()));
+                }
+            }
+        }
+        let han = crate::render::text::fallback_font('中').unwrap().1;
+        assert!(faces.iter().filter(|(t, _)| t == "中" || t == "文").all(|(_, f)| *f == han), "Han after Korean keeps the language order ({han}): {faces:?}");
+        assert!(faces.iter().filter(|(t, _)| t == "H").all(|(_, f)| !f.contains("LastResort")), "an unknown char leaves the rest of the label alone: {faces:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_nearest_weight_has_the_character() {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        for w in ["W3", "W6", "W7"] {
+            db.load_font_source(resvg::usvg::fontdb::Source::File(format!("/System/Library/Fonts/\u{30d2}\u{30e9}\u{30ae}\u{30ce}\u{89d2}\u{30b4}\u{30b7}\u{30c3}\u{30af} {w}.ttc").into()));
+        }
+        let name = |id| db.face(id).unwrap().post_script_name.clone();
+        let bold = (700, resvg::usvg::fontdb::Style::Normal);
+        assert_eq!(super::nearest(&db, "Hiragino Sans", bold, &[], '\u{4e00}').map(name).as_deref(), Some("HiraginoSans-W7"));
+        assert_eq!(super::nearest(&db, "Hiragino Sans", bold, &[], '\u{4e02}').map(name).as_deref(), Some("HiraginoSans-W6"), "W7 lacks \u{4e02}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cjk_labels_draw_real_glyphs() {
+        let label = |family: &str, s: &str| {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text y=\"20\" font-family=\"{family}\">{s}</text></svg>");
+            let tree = super::svg_tree(svg.as_bytes()).unwrap();
+            let mut glyphs = vec![];
+            let mut width = 0.0;
+            for node in tree.root().children() {
+                if let resvg::usvg::Node::Text(t) = node {
+                    glyphs.extend(t.layouted().iter().flat_map(|s| s.positioned_glyphs.iter()).map(|g| (g.text.clone(), g.id.0)));
+                    width += t.flattened().abs_bounding_box().width();
+                }
+            }
+            (glyphs, width)
+        };
+        for family in ["Helvetica", "System Font", "Menlo"] {
+            let (glyphs, width) = label(family, "Markdown 文件 終端 한국어");
+            assert_eq!(glyphs.iter().filter(|(t, _)| !t.trim().is_empty()).count(), 15, "{family}: {glyphs:?}");
+            assert!(glyphs.iter().all(|(_, id)| *id != 0), "{family}: a glyph is missing: {glyphs:?}");
+            assert!(width > 2.0 * label(family, "Markdown").1, "{family}: the CJK glyphs draw no outlines");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cjk_fallback_follows_the_weight_and_survives_emoji() {
+        let faces = |svg: &str| {
+            let tree = super::svg_tree(svg.as_bytes()).unwrap();
+            let mut out = vec![];
+            for node in tree.root().children() {
+                if let resvg::usvg::Node::Text(t) = node {
+                    for g in t.layouted().iter().flat_map(|s| s.positioned_glyphs.iter()) {
+                        out.push((g.text.clone(), g.id.0, tree.fontdb().face(g.font).map(|f| (f.weight.0, f.families[0].0.clone()))));
+                    }
+                }
+            }
+            out
+        };
+        for family in ["Helvetica", "System Font"] {
+            for (weight, heavy) in [("normal", false), ("bold", true)] {
+                let glyphs = faces(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><text y=\"20\" font-family=\"{family}\" font-weight=\"{weight}\">B 粗体 한국</text></svg>"));
+                for (t, _, face) in glyphs.iter().filter(|(t, _, _)| !t.is_ascii()) {
+                    let w = face.as_ref().unwrap().0;
+                    assert_eq!(w >= 600, heavy, "{t} in a {weight} {family} label drew at weight {w}: {glyphs:?}");
+                }
+            }
+        }
+        let glyphs = faces("<svg xmlns=\"http://www.w3.org/2000/svg\"><text y=\"20\" font-family=\"System Font\">标题 <tspan font-weight=\"bold\">粗体</tspan> 正文</text></svg>");
+        let weights: Vec<u16> = glyphs.iter().filter(|(t, _, _)| !t.trim().is_empty()).map(|(_, _, f)| f.as_ref().unwrap().0).collect();
+        assert!(weights[..2].iter().chain(&weights[4..]).all(|&w| w < 600) && weights[2..4].iter().all(|&w| w >= 600), "each span keeps its own weight: {glyphs:?}");
+        let glyphs = faces("<svg xmlns=\"http://www.w3.org/2000/svg\"><text y=\"20\">A ✅ 文 한</text></svg>");
+        assert!(glyphs.iter().all(|(_, id, _)| *id != 0), "the text after an emoji still finds its fonts: {glyphs:?}");
+    }
+
     fn styled(css: &str, dark: bool) -> String {
         let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><style>{css}</style></svg>");
         let out = super::for_scheme(svg.as_bytes(), dark).into_owned();

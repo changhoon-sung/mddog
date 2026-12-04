@@ -2,7 +2,7 @@
 #[cfg(target_os = "macos")]
 mod coretext;
 #[cfg(target_os = "macos")]
-pub use coretext::Fonts;
+pub use coretext::{Fonts, cjk, fallback_font, has_char};
 #[cfg(target_os = "macos")]
 pub fn warm() {}
 #[cfg(target_os = "macos")]

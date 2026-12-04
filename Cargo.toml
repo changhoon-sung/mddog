@@ -46,6 +46,7 @@ sha2 = { version = "0.11", default-features = false }
 serde_ignored = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+resvg = { version = "0.49", default-features = false, features = ["memmap-fonts"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
 core-graphics = "0.25"

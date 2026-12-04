@@ -62,7 +62,13 @@ impl Fonts {
         if !self.lines.contains_key(&(k, s.to_string())) {
             let scale = f64::from(self.scale);
             let kern = f64::from(k.track) / 1000.0 * f64::from(k.px());
-            let mut line = CTLine::new_with_attributed_string(attributed(self.font(k), s, kern).as_concrete_TypeRef());
+            let mut a = attributed(self.font(k), s, kern);
+            let mut line = CTLine::new_with_attributed_string(a.as_concrete_TypeRef());
+            let fixes = unscaled_fallbacks(&line, self.scale);
+            if !fixes.is_empty() {
+                set_fonts(&mut a, &fixes);
+                line = CTLine::new_with_attributed_string(a.as_concrete_TypeRef());
+            }
             let mut emoji = vec![];
             if has_bitmap_run(&line) {
                 let families = if k.style & MONO != 0 { self.code.clone() } else { self.body.clone() };
@@ -72,6 +78,7 @@ impl Fonts {
                 fit.sort_by_key(|f| f.0.location);
                 let track = kern / scale;
                 let mut d = attributed(self.font(k), s, kern);
+                set_fonts(&mut d, &fixes);
                 let hidden = copy_at(&css_font, 0.001);
                 for &(at, _, want) in &fit {
                     let (head, rest) = (CFRange::init(at.location, 1), CFRange::init(at.location + 1, at.length - 1));
@@ -231,12 +238,144 @@ unsafe extern "C" {
     static kCTRunDelegateAttributeName: core_foundation::string::CFStringRef;
     fn CTRunDelegateCreate(callbacks: *const DelegateCallbacks, refcon: *mut std::ffi::c_void) -> core_foundation::base::CFTypeRef;
     fn CTRunGetStringRange(run: core_text::run::CTRunRef) -> CFRange;
+    fn CTFontGetMatrix(font: core_text::font::CTFontRef) -> CGAffineTransform;
+    fn CFLocaleCopyPreferredLanguages() -> core_foundation::array::CFArrayRef;
+    fn CTFontCreateForString(font: core_text::font::CTFontRef, s: core_foundation::string::CFStringRef, range: CFRange) -> core_text::font::CTFontRef;
     fn CTFontCreateCopyWithAttributes(
         font: core_text::font::CTFontRef,
         size: f64,
         matrix: *const CGAffineTransform,
         attributes: core_text::font_descriptor::CTFontDescriptorRef,
     ) -> core_text::font::CTFontRef;
+}
+
+pub fn fallback_font(c: char) -> Option<(Vec<std::path::PathBuf>, String)> {
+    fallback_font_for(c, &preferred_languages())
+}
+
+fn fallback_font_for(c: char, langs: &[String]) -> Option<(Vec<std::path::PathBuf>, String)> {
+    let base = new_ui_font_for_language(2, 16.0, None);
+    let mut units = [0u16; 2];
+    let units = c.encode_utf16(&mut units);
+    let s = CFString::new(c.encode_utf8(&mut [0; 4]));
+    // SAFETY: the font and string outlive the call, the range covers the string, and the create rule takes the returned font's reference.
+    let first = unsafe { CTFont::wrap_under_create_rule(CTFontCreateForString(base.as_concrete_TypeRef(), s.as_concrete_TypeRef(), CFRange::init(0, s.char_len()))) };
+    let cascade = core_text::font::cascade_list_for_languages(&base, &core_foundation::array::CFArray::from_CFTypes(&[]));
+    let outlined = |f: &CTFont| f.get_available_font_tables().is_some_and(|t| t.iter().any(|tag| [GLYF, CFF, CFF2].contains(&*tag)));
+    let covers = |f: &CTFont| {
+        let mut glyphs = [0u16; 2];
+        // SAFETY: both buffers hold `units.len()` entries.
+        unsafe { f.get_glyphs_for_characters(units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize) }
+    };
+    let named = |names: Vec<&'static str>| names.into_iter().filter_map(|n| new_from_name(n, 16.0).ok()).collect::<Vec<_>>();
+    let preferred = if cjk(c) { named(language_fonts(langs)) } else { vec![] };
+    let f = preferred
+        .into_iter()
+        .chain(std::iter::once(first))
+        .chain(cascade.iter().map(|d| core_text::font::new_from_descriptor(&d, 16.0)))
+        .chain(named(cjk_order(langs)))
+        .filter(|f| outlined(f) && covers(f) && !f.family_name().contains("LastResort"))
+        .find(|f| f.url().and_then(|u| u.to_path()).is_some())?;
+    let family = f.family_name();
+    let mut files: Vec<std::path::PathBuf> =
+        core_text::font_collection::create_for_family(&family).and_then(|c| c.get_descriptors()).map(|ds| ds.iter().filter_map(|d| d.font_path()).collect()).unwrap_or_default();
+    files.extend(f.url().and_then(|u| u.to_path()));
+    files.sort();
+    files.dedup();
+    Some((files, family))
+}
+
+pub fn has_char(post_script_name: &str, c: char) -> bool {
+    if post_script_name.starts_with('.') {
+        return true;
+    }
+    let Ok(f) = new_from_name(post_script_name, 16.0) else { return true };
+    if f.postscript_name() != post_script_name {
+        return true;
+    }
+    let mut units = [0u16; 2];
+    let units = c.encode_utf16(&mut units);
+    let mut glyphs = [0u16; 2];
+    // SAFETY: both buffers hold `units.len()` entries.
+    unsafe { f.get_glyphs_for_characters(units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize) }
+}
+
+pub fn cjk(c: char) -> bool {
+    matches!(c as u32, 0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+fn preferred_languages() -> Vec<String> {
+    // SAFETY: CoreFoundation returns a new array of strings, which the create rule takes.
+    let langs: core_foundation::array::CFArray<CFString> = unsafe { core_foundation::array::CFArray::wrap_under_create_rule(CFLocaleCopyPreferredLanguages()) };
+    langs.iter().map(|l| l.to_string()).collect()
+}
+
+fn language_fonts(langs: &[String]) -> Vec<&'static str> {
+    let font = |lang: &str| {
+        let tag = lang.to_ascii_lowercase();
+        match tag.split(['-', '_']).next()? {
+            "ja" => Some("HiraginoSans-W3"),
+            "ko" => Some("AppleSDGothicNeo-Regular"),
+            "zh" => {
+                let parts: Vec<&str> = tag.split(['-', '_']).skip(1).collect();
+                let traditional = if parts.contains(&"hant") {
+                    true
+                } else if parts.contains(&"hans") {
+                    false
+                } else {
+                    parts.iter().any(|p| ["tw", "hk", "mo"].contains(p))
+                };
+                Some(if traditional { "STHeitiTC-Light" } else { "HiraginoSansGB-W3" })
+            }
+            _ => None,
+        }
+    };
+    let mut out: Vec<&str> = vec![];
+    for f in langs.iter().filter_map(|l| font(l)) {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+fn cjk_order(langs: &[String]) -> Vec<&'static str> {
+    let mut out = language_fonts(langs);
+    for f in OUTLINED_CJK {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+const OUTLINED_CJK: [&str; 5] = ["HiraginoSansGB-W3", "HiraginoSans-W3", "STHeitiTC-Light", "AppleSDGothicNeo-Regular", "ArialUnicodeMS"];
+
+const GLYF: u32 = u32::from_be_bytes(*b"glyf");
+const CFF: u32 = u32::from_be_bytes(*b"CFF ");
+const CFF2: u32 = u32::from_be_bytes(*b"CFF2");
+
+fn unscaled_fallbacks(line: &CTLine, scale: f32) -> Vec<(CFRange, CTFont)> {
+    if scale == 1.0 {
+        return vec![];
+    }
+    let mut out = vec![];
+    for run in line.glyph_runs().iter() {
+        let Some(font) = run_font(&run) else { continue };
+        // SAFETY: the font and run belong to `line`, which outlives the calls.
+        let (m, range) = unsafe { (CTFontGetMatrix(font.as_concrete_TypeRef()), CTRunGetStringRange(run.as_concrete_TypeRef())) };
+        if (m.a - 1.0).abs() < 1e-6 && !has_sbix(&font) {
+            out.push((range, at_scale(font, scale)));
+        }
+    }
+    out
+}
+
+fn set_fonts(a: &mut CFMutableAttributedString, fonts: &[(CFRange, CTFont)]) {
+    for (range, font) in fonts {
+        // SAFETY: CoreText's own attribute name, with the font its key expects.
+        unsafe { a.set_attribute(*range, kCTFontAttributeName, font) };
+    }
 }
 
 fn copy_at(font: &CTFont, size: f64) -> CTFont {
@@ -530,6 +669,46 @@ mod weight_tests {
     fn a_weight_maps_there_and_back() {
         for w in [100.0, 450.0, 680.0, 900.0] {
             assert!((through_weights(through_weights(w, false), true) - w).abs() < 1e-9, "{w}");
+        }
+    }
+
+    #[test]
+    fn cjk_fonts_follow_the_preferred_languages() {
+        let first = |langs: &[&str]| cjk_order(&langs.iter().map(std::string::ToString::to_string).collect::<Vec<_>>())[0];
+        assert_eq!(first(&["en-US"]), "HiraginoSansGB-W3");
+        assert_eq!(first(&["en-US", "ja-JP"]), "HiraginoSans-W3");
+        assert_eq!(first(&["zh-Hant-TW", "ja"]), "STHeitiTC-Light");
+        assert_eq!(first(&["zh-HK"]), "STHeitiTC-Light");
+        assert_eq!(first(&["zh-Hans-HK"]), "HiraginoSansGB-W3");
+        assert_eq!(first(&["zh-Hant-CN"]), "STHeitiTC-Light");
+        assert_eq!(first(&["zh-Hans-CN", "ja"]), "HiraginoSansGB-W3");
+        assert_eq!(first(&["ko-KR"]), "AppleSDGothicNeo-Regular");
+        assert_eq!(cjk_order(&["ja".into(), "ko".into()]).len(), OUTLINED_CJK.len());
+    }
+
+    #[test]
+    fn a_cjk_fallback_brings_every_weight_of_its_family() {
+        for (lang, family, cuts) in [("ja-JP", "Hiragino Sans", 2), ("zh-Hant-TW", "Heiti TC", 2), ("zh-Hans", "Hiragino Sans GB", 1), ("en-US", "Hiragino Sans GB", 1)] {
+            let (files, got) = fallback_font_for('粗', &[lang.into()]).unwrap();
+            assert_eq!(got, family, "{lang}");
+            assert!(files.len() >= cuts, "{lang}: {family} brings its other weights: {files:?}");
+        }
+    }
+
+    #[test]
+    fn fallback_text_keeps_the_scale_at_every_weight() {
+        for style in [0, BOLD, SEMIBOLD, weight(500), weight(800)] {
+            let mut one = Fonts::new();
+            one.set_families(vec!["system-ui".into()], vec!["Menlo".into()]);
+            let mut two = Fonts::new();
+            two.set_families(vec!["system-ui".into()], vec!["Menlo".into()]);
+            two.set_scale(2.0);
+            for s in ["粗体中文", "見出し", "한국어", "Bold 中文"] {
+                let (a, b) = (one.measure(FontKey::new(16.0, style), s), two.measure(FontKey::new(32.0, style), s));
+                assert!((b - 2.0 * a).abs() < 0.5, "{s} at style {style:#x}: {b} at 2x, {a} at 1x");
+            }
+            let (plain, styled) = (two.measure(FontKey::new(32.0, 0), "粗体✅中文"), two.measure(FontKey::new(32.0, style), "粗体✅中文"));
+            assert!((styled - plain).abs() < 0.5, "an emoji among CJK at style {style:#x}: {styled}, {plain} at regular weight");
         }
     }
 }
