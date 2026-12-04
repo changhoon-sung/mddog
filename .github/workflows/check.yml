@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    paths-ignore: [website/**]
+    paths-ignore: [website/**, .github/ISSUE_TEMPLATE/**]
   pull_request:
 
 concurrency:
