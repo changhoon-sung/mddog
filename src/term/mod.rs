@@ -172,6 +172,7 @@ pub struct Probe {
     pub kitty_shm: bool,
     pub kitty_temp: bool,
     pub kitty_direct: bool,
+    pub tmux: bool,
     pub sync: bool,
     pub pixel_mouse: bool,
     pub dark: Option<bool>,
@@ -199,6 +200,8 @@ impl Probe {
             kitty::Medium::Shm
         } else if self.kitty_temp {
             kitty::Medium::Temp
+        } else if self.tmux {
+            kitty::Medium::Zlib
         } else {
             kitty::Medium::Direct
         }
@@ -335,7 +338,9 @@ impl Tty {
         kitty::shm_unlink(&shm_name);
         let _ = std::fs::remove_file(&temp_path);
         crate::trace::log(format_args!("probe {}", buf.escape_ascii()));
-        parse_probe(&buf)
+        let (mut p, keys) = parse_probe(&buf);
+        p.tmux = std::env::var_os("TMUX").is_some();
+        (p, keys)
     }
 }
 
@@ -870,6 +875,8 @@ mod tests {
     fn medium_prefers_shared_memory() {
         let p = |kitty_shm, kitty_temp| Probe { kitty_shm, kitty_temp, kitty_direct: true, ..Probe::default() }.medium();
         assert_eq!((p(true, true), p(false, true), p(false, false)), (kitty::Medium::Shm, kitty::Medium::Temp, kitty::Medium::Direct));
+        let tmux = Probe { kitty_direct: true, tmux: true, ..Probe::default() };
+        assert_eq!(tmux.medium(), kitty::Medium::Zlib, "tmux decodes PNG only when built with libpng, but zlib always");
     }
 
     #[test]

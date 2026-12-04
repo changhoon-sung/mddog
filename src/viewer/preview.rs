@@ -277,7 +277,7 @@ impl Preview {
         for e in &stale {
             self.free_entry(e, out);
         }
-        let n = if self.medium == Medium::Direct || !self.ahead { 1 } else { keys.len() };
+        let n = if self.medium.inline() || !self.ahead { 1 } else { keys.len() };
         let mut q = self.shared.q.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.wanted.as_ref() != Some(&first) {
             let run = self.moved.is_some_and(|t| now.saturating_duration_since(t) < REST);
@@ -311,7 +311,7 @@ impl Preview {
         let mut got = false;
         while let Ok(done) = self.rx.try_recv() {
             let now = current == Some(&done.key);
-            if self.holds(&done.key) || (self.medium == Medium::Direct && !now) {
+            if self.holds(&done.key) || (self.medium.inline() && !now) {
                 continue;
             }
             got |= now;

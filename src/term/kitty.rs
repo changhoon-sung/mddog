@@ -12,6 +12,13 @@ pub enum Medium {
     Shm,
     Temp,
     Direct,
+    Zlib,
+}
+
+impl Medium {
+    pub fn inline(self) -> bool {
+        matches!(self, Medium::Direct | Medium::Zlib)
+    }
 }
 
 pub const TILE_BYTES: usize = 8 << 20;
@@ -177,9 +184,14 @@ pub fn transmit(out: &mut Vec<u8>, medium: Medium, id: u32, width: usize, height
             return Medium::Temp;
         }
     }
-    let png = png(width, height, &rgba);
-    let encoded = base64(png.as_deref().unwrap_or(&rgba));
-    let format = if png.is_some() { "f=100".to_string() } else { format!("f=32,s={width},v={height}") };
+    let (payload, format) = if medium == Medium::Zlib {
+        (miniz_oxide::deflate::compress_to_vec_zlib(&rgba, 1), format!("f=32,s={width},v={height},o=z"))
+    } else if let Some(png) = png(width, height, &rgba) {
+        (png, "f=100".to_string())
+    } else {
+        (rgba.to_vec(), format!("f=32,s={width},v={height}"))
+    };
+    let encoded = base64(&payload);
     let chunks: Vec<&[u8]> = encoded.as_bytes().chunks(4096).collect();
     for (i, c) in chunks.iter().enumerate() {
         let more = u8::from(i + 1 < chunks.len());
@@ -190,7 +202,7 @@ pub fn transmit(out: &mut Vec<u8>, medium: Medium, id: u32, width: usize, height
             let _ = write!(out, "\x1b_Gm={more};{chunk}\x1b\\");
         }
     }
-    Medium::Direct
+    medium
 }
 
 pub fn png(width: usize, height: usize, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -288,6 +300,18 @@ mod tests {
         let mut back = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut back).unwrap();
         assert_eq!(back, rgba);
+    }
+
+    #[test]
+    fn zlib_sends_deflated_rgba_which_tmux_decodes_without_libpng() {
+        let rgba: Vec<u8> = (0..3 * 2 * 4).map(|i| i as u8 * 10).collect();
+        let mut shm = Shm::create(shm_name(), rgba.len()).unwrap();
+        shm.copy_from_slice(&rgba);
+        let mut out = Vec::new();
+        assert_eq!(transmit(&mut out, Medium::Zlib, 7, 3, 2, shm, 0), Medium::Zlib);
+        let out = String::from_utf8(out).unwrap();
+        let payload = out.strip_prefix("\x1b_Ga=t,f=32,s=3,v=2,o=z,t=d,i=7,q=2,m=0;").and_then(|p| p.strip_suffix("\x1b\\")).unwrap();
+        assert_eq!(miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(payload)).unwrap(), rgba);
     }
 
     #[test]
