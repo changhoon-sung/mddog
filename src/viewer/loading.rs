@@ -16,6 +16,8 @@ const DELAY: Duration = Duration::from_millis(100);
 /// Once drawn, the skeleton stays at least this long, so it never flashes.
 const MIN_SHOWN: Duration = Duration::from_millis(100);
 const SWEEP: usize = 14;
+const FONTS_NOTE_AFTER: Duration = Duration::from_millis(500);
+const FONTS_NOTE: &str = "Reading fonts. The first run is slower.";
 
 /// The colors and margins of a skeleton, taken from the page it stands in for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,7 +146,8 @@ impl Loader {
                     let theme = lock(&s.shown).theme();
                     Look::new(theme, scale, cell_for(t, size, scale))
                 };
-                let bytes = frame(i, &name, size, &look, last != Some((size, look)));
+                let note = crate::render::text::reading_fonts_since().filter(|t| t.elapsed() >= FONTS_NOTE_AFTER).map(|_| FONTS_NOTE);
+                let bytes = frame(i, &name, note, size, &look, last != Some((size, look, note)));
                 {
                     let _held = term::WRITE.lock().unwrap_or_else(PoisonError::into_inner);
                     let _ = out.write_all(bytes.as_bytes());
@@ -154,7 +157,7 @@ impl Loader {
                     *lock(&s.drawn) = Shown::Since(Instant::now());
                     trace::mark("skeleton drawn");
                 }
-                last = Some((size, look));
+                last = Some((size, look, note));
                 std::thread::park_timeout(STEP);
             }
         });
@@ -235,7 +238,7 @@ fn cell_for(t: Tune, size: Size, scale: f64) -> (u32, u32) {
 
 /// Draws frame `i` of the skeleton for a terminal of `size`, with the status row at the bottom.
 /// `full` clears the screen first; later frames redraw only the bars.
-pub fn frame(i: usize, name: &str, size: Size, look: &Look, full: bool) -> String {
+pub fn frame(i: usize, name: &str, note: Option<&str>, size: Size, look: &Look, full: bool) -> String {
     let cols = usize::from(size.cols);
     if cols == 0 || size.rows < 2 {
         return String::new();
@@ -243,7 +246,8 @@ pub fn frame(i: usize, name: &str, size: Size, look: &Look, full: bool) -> Strin
     let sgr = |kind: u8, c: Rgb| if kind == 4 { theme::bg(c) } else { theme::fg(c) };
     let mut out = String::from(term::SYNC_BEGIN);
     if full {
-        let (line, w) = term::fit(&format!(" {name} "), cols);
+        let status = note.map_or_else(|| format!(" {name} "), |n| format!(" {name}  {n} "));
+        let (line, w) = term::fit(&status, cols);
         out.push_str(&format!("\x1b[0m{}{}\x1b[{};1H{}{}{line}{}\x1b[0m", sgr(4, look.bg), term::CLEAR, size.rows, sgr(4, look.bar_bg), sgr(3, look.muted), " ".repeat(cols - w)));
     }
     let page = cols.min(usize::from(look.max_cols));
@@ -315,7 +319,7 @@ mod tests {
     #[test]
     fn a_light_theme_draws_no_dark_cells() {
         let light = theme::builtin("github-light").unwrap().palette;
-        let f = frame(3, "a.md", Size { rows: 30, ..SIZE }, &look("github-light"), true);
+        let f = frame(3, "a.md", None, Size { rows: 30, ..SIZE }, &look("github-light"), true);
         assert!(f.contains(&theme::bg(light.bar_bg)) && f.contains(&theme::fg(light.fg_muted)));
         for c in crate::viewer::sgr_colors(&f) {
             assert!(theme::channels(c).iter().all(|&v| v > 80) || c == light.fg_muted, "dark color {c:?} in {f:?}");
@@ -324,16 +328,23 @@ mod tests {
 
     #[test]
     fn full_frame_paints_the_page_and_the_status_row() {
-        let f = frame(0, "a.md", SIZE, &DARK, true);
+        let f = frame(0, "a.md", None, SIZE, &DARK, true);
         assert!(f.starts_with(&format!("\x1b[?2026h\x1b[0m{}\x1b[H\x1b[J\x1b[11;1H", theme::bg(DARK.bg))));
         assert!(f.contains(&format!(" a.md {}", " ".repeat(34))));
         assert!(f.ends_with("\x1b[0m\x1b[?2026l"));
-        assert!(!frame(0, "a.md", SIZE, &DARK, false).contains("a.md"));
+        assert!(!frame(0, "a.md", None, SIZE, &DARK, false).contains("a.md"));
+    }
+
+    #[test]
+    fn the_status_row_says_why_the_page_is_slow() {
+        let f = frame(0, "a.md", Some(FONTS_NOTE), Size { cols: 90, ..SIZE }, &DARK, true);
+        assert!(f.contains(&format!(" a.md  {FONTS_NOTE} ")), "{f:?}");
+        assert!(!frame(0, "a.md", Some(FONTS_NOTE), SIZE, &DARK, false).contains(FONTS_NOTE));
     }
 
     #[test]
     fn lays_out_a_heading_text_and_a_code_block_inside_the_padding() {
-        let f = frame(SWEEP - 1, "a.md", Size { rows: 30, ..SIZE }, &DARK, false);
+        let f = frame(SWEEP - 1, "a.md", None, Size { rows: 30, ..SIZE }, &DARK, false);
         // The heading sits below the top padding, 42% of the 34 columns between the margins.
         let bar = format!("{}{}", theme::bg(DARK.bg), theme::fg(DARK.bar()));
         assert!(f.contains(&format!("\x1b[2;4H{bar}{}", "█".repeat(14))));
@@ -348,7 +359,7 @@ mod tests {
     #[test]
     fn a_wide_terminal_centers_the_skeleton_at_the_max_width() {
         let wide = Look { max_cols: 100, ..*DARK };
-        let f = frame(SWEEP - 1, "a.md", Size { cols: 200, rows: 30, ..SIZE }, &wide, false);
+        let f = frame(SWEEP - 1, "a.md", None, Size { cols: 200, rows: 30, ..SIZE }, &wide, false);
         let bar = format!("{}{}", theme::bg(DARK.bg), theme::fg(DARK.bar()));
         assert!(f.contains(&format!("\x1b[4;54H{bar}{}", "▀".repeat(94))), "{f:?}");
         assert!(!f.contains("\x1b[4;4H"));
@@ -356,10 +367,10 @@ mod tests {
 
     #[test]
     fn the_shimmer_moves() {
-        let a = frame(0, "a.md", SIZE, &DARK, false);
-        let b = frame(3, "a.md", SIZE, &DARK, false);
+        let a = frame(0, "a.md", None, SIZE, &DARK, false);
+        let b = frame(3, "a.md", None, SIZE, &DARK, false);
         assert_ne!(a, b);
-        assert_eq!(a, frame(SWEEP, "a.md", SIZE, &DARK, false));
+        assert_eq!(a, frame(SWEEP, "a.md", None, SIZE, &DARK, false));
         assert!(b.contains(&theme::fg(DARK.shine())));
     }
 
@@ -382,8 +393,8 @@ mod tests {
 
     #[test]
     fn tiny_terminal_draws_nothing() {
-        assert_eq!(frame(0, "a.md", Size { cols: 0, rows: 0, xpix: 0, ypix: 0 }, &DARK, true), "");
-        assert_eq!(frame(0, "a.md", Size { cols: 40, rows: 1, xpix: 0, ypix: 0 }, &DARK, true), "");
-        assert!(frame(0, "a.md", Size { cols: 2, rows: 3, xpix: 0, ypix: 0 }, &DARK, true).contains(" a"));
+        assert_eq!(frame(0, "a.md", None, Size { cols: 0, rows: 0, xpix: 0, ypix: 0 }, &DARK, true), "");
+        assert_eq!(frame(0, "a.md", None, Size { cols: 40, rows: 1, xpix: 0, ypix: 0 }, &DARK, true), "");
+        assert!(frame(0, "a.md", None, Size { cols: 2, rows: 3, xpix: 0, ypix: 0 }, &DARK, true).contains(" a"));
     }
 }

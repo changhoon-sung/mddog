@@ -66,9 +66,12 @@ fn emoji_family(db: &fontdb::Database, matched: Option<String>) -> Option<String
     matched.and_then(|n| installed(db, &n)).filter(|n| color(db, n)).or_else(|| EMOJI_FONTS.iter().find_map(|n| installed(db, n)))
 }
 
+static SYSTEM: OnceLock<System> = OnceLock::new();
+static READ_FROM: OnceLock<std::time::Instant> = OnceLock::new();
+
 fn system() -> &'static System {
-    static SYSTEM: OnceLock<System> = OnceLock::new();
     SYSTEM.get_or_init(|| {
+        READ_FROM.get_or_init(std::time::Instant::now);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
         let asked = ["sans-serif", "monospace", "serif", "emoji"].map(fc_match);
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
@@ -79,8 +82,17 @@ fn system() -> &'static System {
         db.set_serif_family(serif.clone());
         let math = MATH_FONTS.iter().find_map(|n| installed(&db, n));
         let emoji = emoji_family(&db, emoji);
+        crate::trace::mark("fonts read");
         System { locale, db, sans, mono, serif, math, emoji }
     })
+}
+
+pub fn reading_fonts_since() -> Option<std::time::Instant> {
+    SYSTEM.get().is_none().then(|| READ_FROM.get().copied()).flatten()
+}
+
+pub fn faces() -> impl Iterator<Item = &'static fontdb::FaceInfo> {
+    system().db.faces()
 }
 
 pub fn warm() {

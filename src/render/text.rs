@@ -9,10 +9,14 @@ pub fn warm() {}
 pub fn missing_fonts() -> Option<&'static str> {
     None
 }
+#[cfg(target_os = "macos")]
+pub fn reading_fonts_since() -> Option<std::time::Instant> {
+    None
+}
 #[cfg(not(target_os = "macos"))]
 mod cosmic;
 #[cfg(not(target_os = "macos"))]
-pub use cosmic::{Fonts, missing_fonts, mono_family, sans_family, serif_family, warm};
+pub use cosmic::{Fonts, faces, missing_fonts, mono_family, reading_fonts_since, sans_family, serif_family, warm};
 
 pub const BOLD: u16 = 1;
 pub const ITALIC: u16 = 2;

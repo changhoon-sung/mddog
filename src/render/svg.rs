@@ -12,13 +12,54 @@ fn fontdb() -> Arc<usvg::fontdb::Database> {
     static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
+        for f in crate::render::text::faces() {
+            db.push_face_info(face_info(f));
+        }
         db.set_sans_serif_family(crate::render::text::sans_family());
         db.set_serif_family(crate::render::text::serif_family());
         db.set_monospace_family(crate::render::text::mono_family());
         Arc::new(db)
     })
     .clone()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn face_info(f: &cosmic_text::fontdb::FaceInfo) -> usvg::fontdb::FaceInfo {
+    use cosmic_text::fontdb as old;
+    use usvg::fontdb as new;
+    let source = match &f.source {
+        old::Source::Binary(d) => new::Source::Binary(d.clone()),
+        old::Source::File(p) => new::Source::File(p.clone()),
+        old::Source::SharedFile(p, d) => new::Source::SharedFile(p.clone(), d.clone()),
+    };
+    let language = |l: old::Language| if l == old::Language::English_UnitedStates { new::Language::English_UnitedStates } else { new::Language::Unknown };
+    let style = match f.style {
+        old::Style::Normal => new::Style::Normal,
+        old::Style::Italic => new::Style::Italic,
+        old::Style::Oblique => new::Style::Oblique,
+    };
+    let stretch = match f.stretch {
+        old::Stretch::UltraCondensed => new::Stretch::UltraCondensed,
+        old::Stretch::ExtraCondensed => new::Stretch::ExtraCondensed,
+        old::Stretch::Condensed => new::Stretch::Condensed,
+        old::Stretch::SemiCondensed => new::Stretch::SemiCondensed,
+        old::Stretch::Normal => new::Stretch::Normal,
+        old::Stretch::SemiExpanded => new::Stretch::SemiExpanded,
+        old::Stretch::Expanded => new::Stretch::Expanded,
+        old::Stretch::ExtraExpanded => new::Stretch::ExtraExpanded,
+        old::Stretch::UltraExpanded => new::Stretch::UltraExpanded,
+    };
+    new::FaceInfo {
+        id: new::ID::dummy(),
+        source,
+        index: f.index,
+        families: f.families.iter().map(|(n, l)| (n.clone(), language(*l))).collect(),
+        post_script_name: f.post_script_name.clone(),
+        style,
+        weight: new::Weight(f.weight.0),
+        stretch,
+        monospaced: f.monospaced,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -585,6 +626,18 @@ mod tests {
             let px = super::render_svg(&tree, 4, 4).unwrap().px;
             assert_eq!(px[..4], [want, want, want, 255], "dark: {dark}");
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn svg_text_gets_the_faces_cosmic_text_read() {
+        let db = super::fontdb();
+        let names = |it: &mut dyn Iterator<Item = (String, u32, String)>| it.collect::<std::collections::BTreeSet<_>>();
+        let svg = names(&mut db.faces().map(|f| (f.post_script_name.clone(), f.index, f.families[0].0.clone())));
+        let read = names(&mut crate::render::text::faces().map(|f| (f.post_script_name.clone(), f.index, f.families[0].0.clone())));
+        assert!(!svg.is_empty());
+        assert_eq!(svg, read);
+        assert!(crate::render::text::reading_fonts_since().is_none());
     }
 
     #[test]
