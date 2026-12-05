@@ -8,7 +8,7 @@ import { useFumadocsLoader } from 'fumadocs-core/source/client';
 import { useMDXComponents } from '@/components/mdx';
 import { PageNav } from '@/components/page-nav';
 import { use } from 'react';
-import { getPageImageUrl, getPageMarkdownUrl, gitConfig, siteUrl } from '@/lib/shared';
+import { appName, getPageImageUrl, getPageMarkdownUrl, gitConfig, siteUrl } from '@/lib/shared';
 
 export async function loader({ params }: Route.LoaderArgs) {
   const slugs = params['*'].split('/').filter((v) => v.length > 0);
@@ -17,6 +17,7 @@ export async function loader({ params }: Route.LoaderArgs) {
 
   return {
     path: page.path,
+    url: page.url,
     markdownUrl: getPageMarkdownUrl(page).url,
     pageTree: await source.serializePageTree(source.getPageTree()),
     imagePath: getPageImageUrl(page).url,
@@ -25,10 +26,12 @@ export async function loader({ params }: Route.LoaderArgs) {
 
 function Content({
   path,
+  url,
   markdownUrl,
   imagePath,
 }: {
   path: string;
+  url: string;
   markdownUrl: string;
   imagePath: string;
 }) {
@@ -40,8 +43,13 @@ function Content({
 
   return (
     <DocsPage toc={toc} footer={{ enabled: false }}>
-      <title>{page.title}</title>
+      <title>{`${page.title} | ${appName} docs`}</title>
       <meta name="description" content={page.description} />
+      <meta property="og:title" content={page.title} />
+      <meta property="og:description" content={page.description} />
+      <meta property="og:site_name" content={appName} />
+      <meta property="og:type" content="article" />
+      <meta property="og:url" content={`${siteUrl}${url}`} />
       <meta property="og:image" content={`${siteUrl}${imagePath}`} />
       <meta name="twitter:card" content="summary_large_image" />
       {/* The title grows to push the buttons right. On a narrow row they wrap under it, left-aligned. */}
@@ -65,11 +73,11 @@ function Content({
 }
 
 export default function Page({ loaderData }: Route.ComponentProps) {
-  const { path, pageTree, imagePath, markdownUrl } = useFumadocsLoader(loaderData);
+  const { path, url, pageTree, imagePath, markdownUrl } = useFumadocsLoader(loaderData);
 
   return (
     <DocsLayout {...baseOptions()} tree={pageTree}>
-      <Content path={path} markdownUrl={markdownUrl} imagePath={imagePath} />
+      <Content path={path} url={url} markdownUrl={markdownUrl} imagePath={imagePath} />
     </DocsLayout>
   );
 }

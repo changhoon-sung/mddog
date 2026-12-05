@@ -29,7 +29,13 @@ function OgImage({ title }: { title?: string }) {
             md<span style={{ color: grey }}>dog</span>
           </div>
         </div>
-        {title && <div style={{ display: 'flex', fontSize: 28, color: grey, paddingBottom: 14 }}>Docs / {title}</div>}
+        {title ? (
+          <div style={{ display: 'flex', fontSize: 28, color: grey, paddingBottom: 14 }}>Docs / {title}</div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', backgroundColor: ink, color: '#faf8f0', fontSize: 36, fontWeight: 600, padding: '20px 36px', borderRadius: 999, marginBottom: 6 }}>
+            Get started →
+          </div>
+        )}
       </div>
     </div>
   );

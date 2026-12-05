@@ -6,10 +6,11 @@ import { ClickDemo, FilePickerDemo, HeroField, LinkLabelsDemo, PACE, SearchDemo,
 import { ReloadPreview } from '@/components/reload-preview';
 import { cn } from '@/lib/cn';
 import { homeOptions } from '@/lib/layout.shared';
-import { gitConfig, siteUrl } from '@/lib/shared';
+import { appName, gitConfig, siteUrl } from '@/lib/shared';
 import type { Route } from './+types/home';
 import './home.css';
 
+const title = "mddog: Read Markdown in your terminal like it's on GitHub";
 const description = "Read Markdown in your terminal like it's on GitHub or Obsidian. mddog renders real fonts, tables, diagrams, math, and images.";
 const repoUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
 
@@ -35,8 +36,13 @@ export async function loader() {
 
 export function meta() {
   return [
-    { title: 'mddog' },
+    { title },
     { name: 'description', content: description },
+    { property: 'og:title', content: title },
+    { property: 'og:description', content: description },
+    { property: 'og:site_name', content: appName },
+    { property: 'og:type', content: 'website' },
+    { property: 'og:url', content: `${siteUrl}/` },
     { property: 'og:image', content: `${siteUrl}/og/home.webp` },
     { name: 'twitter:card', content: 'summary_large_image' },
   ];
