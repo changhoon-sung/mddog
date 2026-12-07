@@ -1,5 +1,5 @@
 {
-  description = "Render Markdown in the terminal as a browser shows them, styled like GitHub by default";
+  description = "Read Markdown in your terminal like it's on GitHub or Obsidian, with big headings, diagrams, and math";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

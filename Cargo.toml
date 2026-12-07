@@ -2,7 +2,7 @@
 name = "mddog"
 version = "1.12.0"
 edition = "2024"
-description = "Render Markdown in the terminal as a browser shows them, styled like GitHub by default"
+description = "Read Markdown in your terminal like it's on GitHub or Obsidian, with big headings, diagrams, and math"
 license = "MIT"
 publish = false
 

@@ -11,7 +11,7 @@ import type { Route } from './+types/home';
 import './home.css';
 
 const title = "mddog: Read Markdown in your terminal like it's on GitHub";
-const description = "Read Markdown in your terminal like it's on GitHub or Obsidian. mddog renders real fonts, tables, diagrams, math, and images.";
+const description = "Read Markdown in your terminal like it's on GitHub or Obsidian, with big headings, diagrams, and math";
 const repoUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
 
 const terminals = [

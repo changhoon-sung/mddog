@@ -126,7 +126,7 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           cat > tap/Formula/mddog.rb <<EOF
           class Mddog < Formula
-            desc "Render Markdown in the terminal the way a browser shows it"
+            desc "GitHub-style terminal Markdown viewer with big headings, diagrams, and math"
             homepage "https://mddog.dev"
             license "MIT"
 
