@@ -94,6 +94,7 @@ struct State {
     images: Images,
     wrap: bool,
     gutter: bool,
+    line_shift: u32,
     toggled: HashSet<usize>,
     /// Zoomed diagrams, by index.
     views: HashMap<usize, View>,
@@ -139,6 +140,7 @@ impl Engine {
             images: Images::new(".".into()),
             wrap: false,
             gutter: false,
+            line_shift: 0,
             toggled: HashSet::new(),
             views: HashMap::new(),
             pan: None,
@@ -209,6 +211,7 @@ impl Engine {
             wrap_code: st.wrap,
             toggled: st.toggled.clone(),
             gutter: st.gutter,
+            line_shift: st.line_shift,
         };
         let before = st.page.diagrams.len();
         let State { fonts, th, images, .. } = st;
@@ -602,6 +605,13 @@ impl Engine {
         Some(f64::from(y) / self.scale.get()).filter(|y| *y >= 0.0)
     }
 
+    pub fn code_line_y(&self, block: usize, line: u32) -> Option<f64> {
+        let st = self.st.borrow();
+        let tops = st.page.code_lines.get(block)?;
+        let i = (line.max(1) as usize - 1).min(tops.len().checked_sub(1)?);
+        Some(f64::from(tops[i]) / self.scale.get())
+    }
+
     /// Changes the selection. Returns how many rects the old selection had, then its rects and the new one's.
     pub fn select(&self, sel: Select) -> (usize, Vec<Rect>) {
         let mut st = self.st.borrow_mut();
@@ -734,6 +744,10 @@ impl Engine {
         let mut st = self.st.borrow_mut();
         st.wrap = wrap;
         self.relayout(&mut st);
+    }
+
+    pub fn set_line_shift(&self, lines: u32) {
+        self.st.borrow_mut().line_shift = lines;
     }
 
     /// Shows or hides the source line numbers.

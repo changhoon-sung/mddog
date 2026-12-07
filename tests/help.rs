@@ -450,6 +450,14 @@ fn an_image_that_never_loads_does_not_stall_the_page() {
 
 /// The last `top=` the viewer traced after the line that contains `after`, once one is there and no glide is under way.
 fn top_after(trace: &std::path::Path, after: &str) -> String {
+    view_top_after(trace, after).split('@').next().unwrap_or_default().to_string()
+}
+
+fn offset_after(trace: &std::path::Path, after: &str) -> f64 {
+    view_top_after(trace, after).rsplit_once('@').and_then(|(_, o)| o.parse().ok()).unwrap()
+}
+
+fn view_top_after(trace: &std::path::Path, after: &str) -> String {
     let end = Instant::now() + LIMIT;
     // A view line is still gliding while the drawn `px` differs from where `scroll` and `phase` put the view.
     let field = |l: &str, k: &str| -> Option<String> { Some(l.split_once(&format!(" {k}="))?.1.split(' ').next()?.to_string()) };
@@ -462,7 +470,7 @@ fn top_after(trace: &std::path::Path, after: &str) -> String {
             && settled(last) == Some(true)
             && let Some(top) = last.split_once(" top=").map(|t| t.1)
         {
-            return top.split('@').next().unwrap_or_default().to_string();
+            return top.to_string();
         }
         assert!(Instant::now() < end, "no view after {after:?}");
         std::thread::sleep(Duration::from_millis(50));
@@ -1257,6 +1265,40 @@ fn the_resume_report_names_the_file_and_follows_a_switch() {
     assert!(last.mac_ok());
     assert!(find(&o, TOKEN.as_bytes()).is_none(), "the token went to the terminal");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_code_page_keeps_the_resume_report_of_the_page_before() {
+    let dir = scratch("resume-code");
+    let trace = dir.join("trace.log");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("a.md"), format!("[{}](app.ts)\n", "link text ".repeat(30))).unwrap();
+    std::fs::write(dir.join("app.ts"), "export const a = 1\n").unwrap();
+    let cfg = no_preview(&dir);
+    let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", cfg.to_str().unwrap()), ("OSC7577_TOKEN", TOKEN), RETINA];
+    let Viewer { mut child, mut tty, out } = start(&["a.md"], Some(&dir), 80, &env, false);
+    wait_report(&out, 1);
+    let shown = wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"\x1b[<0;20;3M\x1b[<0;20;3m").unwrap();
+    wait_for(&out, shown, b" app.ts ");
+    wait_count(&trace, "page loaded", 2);
+    std::thread::sleep(Duration::from_millis(300));
+    let before = reports(&out.lock().unwrap()).len();
+    tty.write_all(b"\x10").unwrap();
+    let listed = wait_report(&out, before + 1);
+    tty.write_all(b"\x1b").unwrap();
+    let back = wait_report(&out, before + 2);
+    std::thread::sleep(Duration::from_millis(300));
+    signal(child.id().cast_signed(), libc::SIGTERM);
+    let _ = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let all = reports(&out.lock().unwrap());
+    let names_a = |r: &Report| r.get("clear").is_none() && same_file(&r.argv()[1], &dir.join("a.md"));
+    let listed_dir = same_file(&listed.argv()[1], &dir);
+    let ok = (all.iter().all(|r| r.get("clear").is_none()), names_a(&back), all.last().is_some_and(names_a));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(listed_dir, "Ctrl-p didn't report the folder");
+    assert_eq!(ok, (true, true, true), "a code page cleared the report, or Esc and the end didn't name a.md");
 }
 
 #[test]
@@ -2101,7 +2143,7 @@ fn a_relative_link_opens_the_file_at_its_heading_and_backspace_returns() {
     let words = "link text ".repeat(30);
     std::fs::write(dir.join("a.md"), format!("[{words}](docs/b.md#deep)\n\n[{words}](nope.md)\n\n[{words}](setup.command)\n\n[{words}](docs/)\n")).unwrap();
     std::fs::write(dir.join("docs/ReadMe.md"), "# Docs home\n").unwrap();
-    std::fs::write(dir.join("setup.command"), "#!/bin/sh\n").unwrap();
+    std::fs::write(dir.join("setup.command"), "#!/bin/sh\ntouch ran\n").unwrap();
     std::fs::write(dir.join("docs/b.md"), format!("# Top\n\n{f}## Deep\n\n{f}", f = "filler\n\n".repeat(200))).unwrap();
     let a = dir.join("a.md");
     let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", dir.to_str().unwrap()), RETINA];
@@ -2119,18 +2161,113 @@ fn a_relative_link_opens_the_file_at_its_heading_and_backspace_returns() {
     tty.write_all(b"\x1b[<0;20;8M\x1b[<0;20;8m").unwrap();
     let missing = wait_for(&out, back, b"Can't open nope.md: no such file");
     std::thread::sleep(Duration::from_millis(500));
-    // The third link names a script, which must not run.
+    // The third link names a script, which shows as code and must not run.
     tty.write_all(b"\x1b[<0;20;13M\x1b[<0;20;13m").unwrap();
-    let refused = wait_for(&out, missing, b"Not a .md or .markdown file: setup.command");
+    let script = wait_for(&out, missing, b" setup.command ");
+    std::thread::sleep(Duration::from_millis(500));
+    tty.write_all(b"\x7f").unwrap();
+    wait_count(&trace, "page loaded", 5);
+    let back = out.lock().unwrap().len().max(script);
     std::thread::sleep(Duration::from_millis(500));
     // The fourth link names a folder, which opens its README.
     tty.write_all(b"\x1b[<0;20;18M\x1b[<0;20;18m").unwrap();
-    wait_for(&out, refused, b" ReadMe.md ");
+    wait_for(&out, back, b" ReadMe.md ");
+    tty.write_all(b"q").unwrap();
+    let quit = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let ran = dir.join("ran").exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(landed.starts_with("\"Deep"), "b.md opened at {landed}, not at its heading");
+    assert!(!ran, "a link to a script ran it");
+    assert_eq!(quit, Some(true));
+}
+
+#[test]
+fn a_link_to_a_code_file_shows_it_at_its_line_and_e_edits_the_real_file() {
+    let dir = scratch("codelink");
+    let trace = dir.join("trace.log");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let words = "link text ".repeat(30);
+    std::fs::write(dir.join("a.md"), format!("[{words}](src/app.ts#L150)\n\n[{words}](src/app.ts#L250-L260)\n")).unwrap();
+    let code: String = std::iter::once("# not a heading\n".to_string()).chain((2..=300).map(|n| format!("const line{n} = {n}\n"))).collect();
+    let app = dir.join("src/app.ts");
+    std::fs::write(&app, &code).unwrap();
+    let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", dir.to_str().unwrap()), ("EDITOR", "sh -c 'echo edited >> \"$0\"'"), RETINA];
+    let Viewer { mut child, mut tty, out } = open(dir.join("a.md").to_str().unwrap(), 80, &env);
+    let shown = wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"\x1b[<0;20;3M\x1b[<0;20;3m").unwrap();
+    let first = wait_for(&out, shown, b" app.ts ");
+    wait_count(&trace, "page loaded", 2);
+    let at150 = offset_after(&trace, "page loaded");
+    let as_code = top_after(&trace, "page loaded");
+    std::thread::sleep(Duration::from_millis(500));
+    tty.write_all(b"\x7f").unwrap();
+    wait_count(&trace, "page loaded", 3);
+    let back = out.lock().unwrap().len().max(first);
+    std::thread::sleep(Duration::from_millis(500));
+    tty.write_all(b"\x1b[<0;20;8M\x1b[<0;20;8m").unwrap();
+    let second = wait_for(&out, back, b" app.ts ");
+    wait_count(&trace, "page loaded", 4);
+    let at250 = offset_after(&trace, "page loaded");
+    std::thread::sleep(Duration::from_millis(500));
+    tty.write_all(b"e").unwrap();
+    wait_for(&out, second, b"Reloaded");
+    let edited = top_after(&trace, "editor exit");
+    tty.write_all(b"q").unwrap();
+    let quit = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let saved = std::fs::read_to_string(&app).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(as_code.starts_with("\"# not a heading"), "app.ts showed as {as_code}, not as code");
+    assert!(at150 > 0.0 && (1.55..1.8).contains(&(at250 / at150)), "#L150 landed {at150} px into the code, #L250 {at250}");
+    assert_eq!(saved, format!("{code}edited\n"), "e didn't edit the real file");
+    assert!(edited.starts_with("\"# not a heading"), "after the editor the page showed as {edited}");
+    assert_eq!(quit, Some(true));
+}
+
+#[test]
+fn a_code_page_that_grows_past_the_limit_or_turns_binary_is_not_reloaded() {
+    let dir = scratch("codegrow");
+    let trace = dir.join("trace.log");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("a.md"), format!("[{}](app.log)\n", "link text ".repeat(30))).unwrap();
+    let log = dir.join("app.log");
+    std::fs::write(&log, "first line\n").unwrap();
+    let grow = format!("head -c {} /dev/zero | tr '\\0' x > \"$0\"", (1 << 20) + 1);
+    let editor = format!("sh -c '{grow}'");
+    let env = [("MDDOG_TRACE", trace.to_str().unwrap()), ("XDG_CONFIG_HOME", dir.to_str().unwrap()), ("EDITOR", editor.as_str()), RETINA];
+    let Viewer { mut child, mut tty, out } = open(dir.join("a.md").to_str().unwrap(), 80, &env);
+    let shown = wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"\x1b[<0;20;3M\x1b[<0;20;3m").unwrap();
+    let opened = wait_for(&out, shown, b" app.log ");
+    wait_count(&trace, "page loaded", 2);
+    std::thread::sleep(Duration::from_millis(500));
+    let swap = |bytes: &[u8]| {
+        std::fs::write(dir.join("app.log.new"), bytes).unwrap();
+        std::fs::rename(dir.join("app.log.new"), &log).unwrap();
+    };
+    swap("x".repeat((1 << 20) + 1).as_bytes());
+    let big = wait_for(&out, opened, b"Too big to show: app.log is over 1 MB");
+    swap(b"text\0\0binary");
+    let binary = wait_for(&out, big, b"Not a text file: app.log");
+    let loads = std::fs::read_to_string(&trace).unwrap().matches("page loaded").count();
+    std::thread::sleep(Duration::from_millis(300));
+    tty.write_all(b"c").unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let copy = out.lock().unwrap().len();
+    let copied = find(&out.lock().unwrap()[binary..], b"Copied the file").is_some();
+    swap(b"small again\n");
+    let small = wait_for(&out, copy, b"Reloaded");
+    std::thread::sleep(Duration::from_millis(300));
+    tty.write_all(b"e").unwrap();
+    wait_for(&out, small, b"Too big to show: app.log is over 1 MB");
     tty.write_all(b"q").unwrap();
     let quit = exits_within(&mut child, LIMIT);
     let _ = child.kill();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(landed.starts_with("\"Deep"), "b.md opened at {landed}, not at its heading");
+    assert_eq!(loads, 2, "a file past the limit was laid out again");
+    assert!(!copied, "c copied a binary file");
     assert_eq!(quit, Some(true));
 }
 

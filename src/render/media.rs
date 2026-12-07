@@ -2,6 +2,16 @@
 
 use std::path::{Component, Path, PathBuf};
 
+pub fn looks_binary(head: &[u8]) -> bool {
+    let head = &head[..head.len().min(8000)];
+    if head.contains(&0) {
+        return true;
+    }
+    let text = String::from_utf8_lossy(head);
+    let bad = text.chars().filter(|&c| c == '\u{fffd}').count();
+    bad * 10 > text.chars().count().max(1)
+}
+
 /// A web URL, by a browser's reading: tabs and line breaks dropped, the ends trimmed, `http` or `https` in any case.
 pub fn is_remote(url: &str) -> bool {
     let url: String = url.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
@@ -90,6 +100,14 @@ fn media_root(dir: &Path, home: Option<&Path>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_by_nul() {
+        assert!(looks_binary(b"\x89PNG\r\n\x1a\n\0\0"));
+        assert!(!looks_binary("# Hi ✓".as_bytes()));
+        assert!(looks_binary(&[0xff, 0xfe, 0x41, 0xc3, 0x28, 0xa0, 0xa1, 0x42]));
+        assert!(!looks_binary(b"# Title\n\nan \xff odd byte in a long enough line of text"));
+    }
 
     #[test]
     fn native_images_follow_the_same_rules() {

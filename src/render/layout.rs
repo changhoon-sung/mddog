@@ -22,6 +22,7 @@ pub struct Opts {
     pub toggled: HashSet<usize>,
     /// Draw each row's source line number left of the column.
     pub gutter: bool,
+    pub line_shift: u32,
 }
 
 #[derive(Clone)]
@@ -200,7 +201,7 @@ pub fn layout(fonts: &mut Fonts, th: &Theme, o: &Opts, doc: &Doc, images: &mut I
     let mut y = PAD * s;
     let nf = FontKey::new(GUTTER_SIZE * s, MONO | TABULAR);
     if o.gutter {
-        let digits = doc.line_count.max(1).ilog10() + 1;
+        let digits = doc.line_count.saturating_sub(o.line_shift).max(1).ilog10() + 1;
         let need = digits as f32 * l.fonts.measure(nf, "0") + (GUTTER_GAP + GUTTER_EDGE) * s;
         (mx, w) = make_room(mx, w, need, 40.0 * s);
     }
@@ -245,7 +246,7 @@ impl<'a> Layouter<'a> {
 
     /// Numbers the row whose baseline is `base` with the marked line, once.
     fn take(&mut self, base: f32) {
-        let line = std::mem::take(&mut self.pend);
+        let line = std::mem::take(&mut self.pend).saturating_sub(self.o.line_shift);
         if line > 0 && self.page.numbers.last().is_none_or(|n| n.0 != line) {
             self.page.numbers.push((line, base));
         }
@@ -724,6 +725,11 @@ impl<'a> Layouter<'a> {
             }
         }
         let ty0 = y0 + pad_y;
+        let mut tops = vec![ty0; lines.len()];
+        for (ri, &(li, _, _)) in rows.iter().enumerate().rev() {
+            tops[li] = ty0 + ri as f32 * lh;
+        }
+        self.page.code_lines.push(tops);
         for (ri, (li, bs, be)) in rows.iter().enumerate() {
             let line = lines[*li];
             let top = ty0 + ri as f32 * lh;

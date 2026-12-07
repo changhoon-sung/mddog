@@ -193,6 +193,26 @@ fn zoom_start_at(start: Size, size: Size, rex: bool, hidpi: bool, early: bool) -
     if (early || stand_in(start)) && !stand_in(size) { size } else { start }
 }
 
+fn read_page(file: &Path, code: bool) -> Result<Vec<u8>, String> {
+    if code { link::read_code(file) } else { std::fs::read(file).map_err(|e| format!("Can't open {}: {}", file.display(), crate::error::io(&e))) }
+}
+
+fn code_page(file: &Path, text: &str) -> String {
+    let lang: String = file
+        .extension()
+        .or_else(|| file.file_name())
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '.' | '#'))
+        .collect();
+    let lang = if matches!(lang.as_str(), "mermaid" | "math") { "" } else { &lang };
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    format!("{fence}{lang}\n{text}{end}{fence}\n")
+}
+
 fn snapper(engine: &Engine, scale: f64) -> impl FnMut(u32, u32) -> Option<Pixels> + '_ {
     move |top, height| engine.snapshot(f64::from(top) / scale, f64::from(height) / scale, scale, |n| Shm::create(kitty::shm_name(), n))
 }
@@ -201,9 +221,15 @@ fn snapper(engine: &Engine, scale: f64) -> impl FnMut(u32, u32) -> Option<Pixels
 struct Visit {
     file: PathBuf,
     stdin: bool,
+    code: bool,
     name: String,
     app: App,
     place: Place,
+}
+
+enum Land {
+    Heading(String),
+    Line(u32),
 }
 
 /// Where a page was, in its content rather than its rows, so a new layout can come back to it.
@@ -261,6 +287,7 @@ pub struct Viewer {
     /// a resize, or a return from the editor. The next frame clears the screen in the theme color.
     needs_clear: bool,
     stdin: bool,
+    code: bool,
     base: PathBuf,
     doc_px: u32,
     phase: u32,
@@ -292,8 +319,8 @@ pub struct Viewer {
     history: Vec<Visit>,
     /// Where `render_doc` puts the page instead of the top.
     restore_at: Option<Place>,
-    /// The heading id `render_doc` scrolls to on a page opened by a link.
-    land_on: Option<String>,
+    /// Where `render_doc` scrolls to on a page opened by a link.
+    land_on: Option<Land>,
     /// The running glide and the position it last drew.
     glide: Option<(app::Glide, u32)>,
     /// The scroll position `show` last drew, where a new glide starts.
@@ -487,6 +514,7 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
         quit_armed: None,
         needs_clear: false,
         stdin,
+        code: false,
         base,
         doc_px: 0,
         phase: 0,
@@ -1072,11 +1100,12 @@ impl Viewer {
                 false
             }
             Action::Copy => {
-                match std::fs::read(&self.file) {
+                match read_page(&self.file, self.code) {
                     Ok(bytes) => {
                         self.copy_text(&String::from_utf8_lossy(&bytes));
-                        self.notify("Copied the Markdown source");
+                        self.notify(if self.code { "Copied the file" } else { "Copied the Markdown source" });
                     }
+                    Err(why) if self.code => self.notify(&why),
                     Err(_) => self.notify("Can't read the file"),
                 }
                 false
@@ -1509,11 +1538,19 @@ impl Viewer {
     }
 
     fn reload_if_changed(&mut self) {
-        let Ok(bytes) = std::fs::read(&self.file) else {
-            if self.app.file_lost() {
-                self.draw_chrome();
+        let bytes = match read_page(&self.file, self.code) {
+            Ok(bytes) => bytes,
+            Err(why) if self.code && self.file.is_file() => {
+                self.app.file_found();
+                self.notify(&why);
+                return;
             }
-            return;
+            Err(_) => {
+                if self.app.file_lost() {
+                    self.draw_chrome();
+                }
+                return;
+            }
         };
         let was_missing = self.app.file_found();
         if bytes == self.stamp && self.loaded {
@@ -1522,7 +1559,7 @@ impl Viewer {
             }
             return;
         }
-        let src = String::from_utf8_lossy(&bytes).into_owned();
+        let src = self.page_src(&bytes);
         self.render_doc(bytes, src, true);
         self.notify("Reloaded");
         trace::mark("reloaded");
@@ -1557,10 +1594,23 @@ impl Viewer {
         self.rerender(self.live());
     }
 
+    fn page_src(&self, bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        if self.code { code_page(&self.file, &text) } else { text.into_owned() }
+    }
+
     fn rerender(&mut self, read: bool) {
-        let bytes = read.then(|| std::fs::read(&self.file).ok()).flatten().unwrap_or_else(|| self.stamp.clone());
-        let src = if bytes == self.stamp { self.src.clone() } else { String::from_utf8_lossy(&bytes).into_owned() };
+        let fresh = read.then(|| read_page(&self.file, self.code));
+        let refused = match &fresh {
+            Some(Err(why)) if self.code && self.file.is_file() => Some(why.clone()),
+            _ => None,
+        };
+        let bytes = fresh.and_then(Result::ok).unwrap_or_else(|| self.stamp.clone());
+        let src = if bytes == self.stamp { self.src.clone() } else { self.page_src(&bytes) };
         self.render_doc(bytes, src, true);
+        if let Some(why) = refused {
+            self.notify(&why);
+        }
     }
 
     /// Waits for the page with a free status row.
@@ -1602,6 +1652,7 @@ impl Viewer {
         self.size_engine(css_width);
         self.app.collapse();
         self.touched = false;
+        self.engine.set_line_shift(u32::from(self.code));
         self.engine.load(&src, &base, self.app.wrap, theme, config::get().callouts);
         self.settle_scale();
         trace::mark("page loaded");
@@ -1613,7 +1664,7 @@ impl Viewer {
         self.loaded = true;
         self.src = src;
         let line = position::line_map(&old_src, &self.src);
-        let landing = self.land_on.take().and_then(|id| self.engine.anchor_y(&id)).map_or(0, |y| self.px_of(y));
+        let landing = self.land_on.take().and_then(|land| self.land_y(&land)).map_or(0, |y| self.px_of(y));
         self.settle_at(anchor.map(|a| position::Anchor { line: line(a.line), offset: a.offset }), landing);
         self.restore_back(&back, line);
         if self.app.toc_cols(self.size.cols) != toc {
@@ -1694,7 +1745,7 @@ impl Viewer {
         if self.app.expanded || self.touched || self.theme_stale() || !self.loaded || self.engine.has_selection() {
             return false;
         }
-        if self.live() && std::fs::read(&self.file).ok().is_none_or(|b| b != self.stamp) {
+        if self.live() && read_page(&self.file, self.code).ok().is_none_or(|b| b != self.stamp) {
             return false;
         }
         let anchor = self.anchor();
@@ -2183,8 +2234,9 @@ impl Viewer {
         let Some(time) = resume::now() else { return };
         let target = if self.listing {
             self.picker.as_ref().and_then(|p| resume::path(&p.root)).filter(|p| p.is_dir())
-        } else if self.opened && !self.stdin {
-            resume::path(&self.file).filter(|p| p.is_file())
+        } else if self.opened {
+            let page = if self.code { self.history.iter().rev().find(|v| !v.code).map(|v| (&v.file, v.stdin)) } else { Some((&self.file, self.stdin)) };
+            page.filter(|&(_, stdin)| !stdin).and_then(|(file, _)| resume::path(file)).filter(|p| p.is_file())
         } else {
             None
         };
@@ -2219,7 +2271,7 @@ impl Viewer {
 
     fn pick(&mut self, path: PathBuf) {
         match std::fs::read(&path) {
-            Ok(bytes) => self.open(path, bytes, None),
+            Ok(bytes) => self.open(path, bytes, None, false),
             Err(e) => {
                 if let Some(p) = self.picker.as_mut() {
                     p.note = Some(format!("Can't open {}: {}", path.display(), crate::error::io(&e)));
@@ -2229,33 +2281,45 @@ impl Viewer {
         }
     }
 
-    /// Follows a link to a local file. Only Markdown opens, here; nothing local goes to the system's `open`.
+    /// Follows a link to a local file: Markdown as a page, other text as code. Nothing local goes to the system's `open`.
     /// A link to the page shown jumps within it, as a `#` link does. Returns whether to show.
     fn follow(&mut self, url: &str) -> bool {
-        match link::follow(url, &self.base) {
-            link::Follow::Refuse(why) => self.notify(&why),
-            link::Follow::Show(path, heading) if !self.stdin && std::fs::canonicalize(&self.file).is_ok_and(|f| f == path) => {
-                // At the heading, else the top, as opening the file would land.
-                let y = heading.and_then(|id| self.engine.anchor_y(&id)).unwrap_or(0.0);
-                return self.jump_to(self.row_of(y));
+        let (path, land, code) = match link::follow(url, &self.base) {
+            link::Follow::Refuse(why) => {
+                self.notify(&why);
+                return false;
             }
-            link::Follow::Show(path, heading) => match std::fs::read(&path) {
-                Ok(bytes) => self.open(path, bytes, heading),
-                Err(e) => self.notify(&format!("Can't open {}: {}", path.display(), crate::error::io(&e))),
-            },
+            link::Follow::Show(path, heading) => (path, heading.map(Land::Heading), false),
+            link::Follow::Code(path, line) => (path, line.map(Land::Line), true),
+        };
+        if !self.stdin && self.code == code && std::fs::canonicalize(&self.file).is_ok_and(|f| f == path) {
+            // At the heading or line, else the top, as opening the file would land.
+            let y = land.and_then(|l| self.land_y(&l)).unwrap_or(0.0);
+            return self.jump_to(self.row_of(y));
+        }
+        match read_page(&path, code) {
+            Ok(bytes) => self.open(path, bytes, land, code),
+            Err(why) => self.notify(&why),
         }
         false
     }
 
+    fn land_y(&self, land: &Land) -> Option<f64> {
+        match land {
+            Land::Heading(id) => self.engine.anchor_y(id),
+            Land::Line(n) => self.engine.code_line_y(0, *n),
+        }
+    }
+
     /// Shows `bytes`, read from `path`, at the top or at the heading with id `heading`. The file shown before goes on
     /// the Back history.
-    fn open(&mut self, path: PathBuf, bytes: Vec<u8>, heading: Option<String>) {
+    fn open(&mut self, path: PathBuf, bytes: Vec<u8>, land: Option<Land>, code: bool) {
         let place = Place { view: self.anchor(), back: self.back_anchors(), src: self.src.clone() };
         let mut old = self.replace_app(App::default());
         // Its timer runs on, so coming back would show it with none.
         old.clear_notice();
         if self.opened {
-            let visit = Visit { file: std::mem::take(&mut self.file), stdin: self.stdin, name: std::mem::take(&mut self.name), app: old, place };
+            let visit = Visit { file: std::mem::take(&mut self.file), stdin: self.stdin, code: self.code, name: std::mem::take(&mut self.name), app: old, place };
             self.history.push(visit);
             if self.history.len() > app::HISTORY {
                 self.history.remove(0);
@@ -2264,13 +2328,13 @@ impl Viewer {
         self.app.set_back_file(!self.history.is_empty());
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         self.start_loader(&name);
-        self.land_on = heading;
-        self.switch(path, false, name, bytes, None);
+        self.land_on = land;
+        self.switch(path, false, code, name, bytes, None);
     }
 
     fn back_file(&mut self) {
         let Some(v) = self.history.pop() else { return };
-        let Ok(bytes) = std::fs::read(&v.file) else {
+        let Ok(bytes) = read_page(&v.file, v.code) else {
             // Drop it, so the next Backspace reaches the files before it.
             self.app.set_back_file(!self.history.is_empty());
             self.notify(&format!("Can't read {}, so it was removed from the Back list", v.name));
@@ -2279,7 +2343,7 @@ impl Viewer {
         self.replace_app(v.app);
         self.app.set_back_file(!self.history.is_empty());
         self.start_loader(&v.name);
-        self.switch(v.file, v.stdin, v.name, bytes, Some(v.place));
+        self.switch(v.file, v.stdin, v.code, v.name, bytes, Some(v.place));
     }
 
     /// Puts `next` in place of the page's state, keeping the settings that hold across files. Returns the old state.
@@ -2294,9 +2358,9 @@ impl Viewer {
         self.loader = Some(l);
     }
 
-    fn switch(&mut self, file: PathBuf, stdin: bool, name: String, bytes: Vec<u8>, at: Option<Place>) {
+    fn switch(&mut self, file: PathBuf, stdin: bool, code: bool, name: String, bytes: Vec<u8>, at: Option<Place>) {
         self.base = crate::render::images::base_dir(&file, stdin);
-        (self.file, self.stdin, self.name) = (file, stdin, name);
+        (self.file, self.stdin, self.code, self.name) = (file, stdin, code, name);
         self.matches.clear();
         self.late = None;
         self.loaded = false;
@@ -2310,7 +2374,7 @@ impl Viewer {
         self.end_preview();
         self.opened = true;
         self.report();
-        let src = String::from_utf8_lossy(&bytes).into_owned();
+        let src = self.page_src(&bytes);
         self.render_doc(bytes, src, false);
         self.watch();
         trace::mark("file opened");
@@ -2470,6 +2534,22 @@ fn current_choice(choices: &[config::Choice], follows: bool, now: &'static Theme
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_file_becomes_one_fenced_block_that_no_line_can_close() {
+        let p = |f: &str| Path::new(f).to_path_buf();
+        assert_eq!(code_page(&p("src/app.TS"), "let a = 1\n"), "```ts\nlet a = 1\n```\n");
+        assert_eq!(code_page(&p("Makefile"), "all:"), "```makefile\nall:\n```\n");
+        assert_eq!(code_page(&p(".envrc"), ""), "```.envrc\n```\n");
+        assert_eq!(code_page(&p("a`b c"), "x\n"), "```abc\nx\n```\n");
+        assert_eq!(code_page(&p("doc.md.txt"), "```js\nx\n```\n````\n"), "`````txt\n```js\nx\n```\n````\n`````\n");
+        let doc = crate::render::doc::parse(&code_page(&p("a.txt"), "```\n# not a heading\n````\n"));
+        assert_eq!(doc.blocks.len(), 1, "the file's own fences ended the block");
+        for name in ["flow.mermaid", "f.MATH", "mermaid", "math"] {
+            let doc = crate::render::doc::parse(&code_page(&p(name), "graph TD\n"));
+            assert!(matches!(doc.blocks[..], [crate::render::doc::Block::Code { .. }]), "{name} didn't show as code");
+        }
+    }
 
     #[test]
     fn opens_on_the_theme_in_use() {

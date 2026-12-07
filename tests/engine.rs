@@ -953,3 +953,37 @@ fn each_number_sits_on_its_rows_baseline() {
         assert!(*base > r[1] && *base < r[1] + r[3], "line {line}: baseline {base} is outside {q:?} at {}..{}", r[1], r[1] + r[3]);
     }
 }
+
+#[test]
+fn a_code_line_y_is_the_top_of_that_line() {
+    let lines: String = (1..=30).map(|n| format!("line {n:02}\n")).collect();
+    let wide = format!("```\n{}\n{lines}```\n", "w".repeat(400));
+    for wrap in [false, true] {
+        let e = Engine::new(640.0, 2.0, false);
+        e.load(
+            &format!("# Title\n\n```\n{lines}```\n\n{wide}"),
+            std::path::Path::new("."),
+            wrap,
+            mddog::theme::builtin("github-light").unwrap_or_else(|| unreachable!()),
+            mddog::render::doc::Callouts::Github,
+        );
+        for (block, n) in [(0, 1), (0, 20), (0, 30), (1, 2), (1, 31)] {
+            let y = e.code_line_y(block, n).unwrap();
+            let hits = e.search(&format!("line {:02}", n - block as u32), None);
+            let top = hits[block][0][1];
+            assert!(top >= y && top < y + 20.0, "wrap {wrap}: block {block} line {n} at {y}, its text at {top}");
+        }
+        assert_eq!(e.code_line_y(0, 0), e.code_line_y(0, 1));
+        assert_eq!(e.code_line_y(0, 999), e.code_line_y(0, 31));
+        assert_eq!(e.code_line_y(2, 1), None);
+    }
+}
+
+#[test]
+fn a_line_shift_numbers_the_gutter_from_the_line_after_it() {
+    let e = Engine::new(640.0, 2.0, false);
+    e.set_line_shift(1);
+    e.load("```ts\nlet a = 1\nlet b = 2\n```\n", std::path::Path::new("."), false, mddog::theme::builtin("github-light").unwrap_or_else(|| unreachable!()), mddog::render::doc::Callouts::Github);
+    e.set_gutter(true);
+    assert_eq!(e.layout().numbers.iter().map(|n| n.0).collect::<Vec<_>>(), [1, 2]);
+}

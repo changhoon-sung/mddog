@@ -139,23 +139,13 @@ fn stdin_is_tty() -> bool {
     std::io::stdin().is_terminal()
 }
 
-fn looks_binary(head: &[u8]) -> bool {
-    let head = &head[..head.len().min(8000)];
-    if head.contains(&0) {
-        return true;
-    }
-    let text = String::from_utf8_lossy(head);
-    let bad = text.chars().filter(|&c| c == '\u{fffd}').count();
-    bad * 10 > text.chars().count().max(1)
-}
-
 fn stdin_copy() -> Result<PathBuf, String> {
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes).map_err(|e| format!("can't read standard input: {}", mddog::error::io(&e)))?;
     if bytes.is_empty() {
         usage("no file given, and standard input is empty");
     }
-    if looks_binary(&bytes) {
+    if mddog::render::media::looks_binary(&bytes) {
         return Err("standard input looks like a binary file, not Markdown".into());
     }
     let path = tmp::stdin_copy();
@@ -191,7 +181,7 @@ fn check_file(path: &Path) -> Result<(), String> {
     if meta.is_file() {
         std::fs::File::open(path).and_then(|f| f.take(8000).read_to_end(&mut head)).map_err(|e| format!("{shown}: {}", mddog::error::io(&e)))?;
     }
-    if looks_binary(&head) {
+    if mddog::render::media::looks_binary(&head) {
         return Err(format!("{shown} looks like a binary file, not Markdown"));
     }
     Ok(())
@@ -263,14 +253,6 @@ mod tests {
         assert_eq!(distance("nope.md", "noperm.md"), 2);
         assert_eq!(distance("readme.md", "readme.md"), 0);
         assert_eq!(distance("readme.md", "redme.md"), 1);
-    }
-
-    #[test]
-    fn binary_by_nul() {
-        assert!(looks_binary(b"\x89PNG\r\n\x1a\n\0\0"));
-        assert!(!looks_binary("# Hi ✓".as_bytes()));
-        assert!(looks_binary(&[0xff, 0xfe, 0x41, 0xc3, 0x28, 0xa0, 0xa1, 0x42]));
-        assert!(!looks_binary(b"# Title\n\nan \xff odd byte in a long enough line of text"));
     }
 
     #[test]

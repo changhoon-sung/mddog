@@ -42,17 +42,17 @@ fn scheme(url: &str) -> Option<&str> {
 pub enum Follow {
     /// Shows the Markdown file in the viewer, at the heading with this id, if any.
     Show(PathBuf, Option<String>),
+    Code(PathBuf, Option<u32>),
     /// Opens nothing and says why. Nothing local goes to the system's `open`, which would run a
     /// `.command` or an app that a cloned repo links to.
     Refuse(String),
 }
 
-/// Where a `File` link goes from a page in `dir`. The file must be Markdown, and in the repo (else
-/// the home folder, else `dir`) as local images must be. A folder opens its README, as on GitHub.
+/// Where a `File` link goes from a page in `dir`. The file must be in the repo (else the home folder, else `dir`)
+/// as local images must be. Markdown shows as a page, other text as code. A folder opens its README, as on GitHub.
 pub fn follow(url: &str, dir: &Path) -> Follow {
     let raw = url.split(['?', '#']).next().unwrap_or(url);
     let shown = decode(raw);
-    let name = shown.trim_end_matches('/').rsplit('/').next().unwrap_or(&shown);
     let heading = url.split_once('#').map(|(_, id)| decode(id)).filter(|id| !id.is_empty());
     let found = crate::render::media::confined_media(url, dir);
     if let Some(folder) = found.as_ref().filter(|p| p.is_dir()) {
@@ -64,13 +64,39 @@ pub fn follow(url: &str, dir: &Path) -> Follow {
             None => Follow::Refuse(format!("No README in {name}")),
         };
     }
-    if !shown.ends_with('/') && !super::picker::listed(Path::new(&shown)) {
-        return Follow::Refuse(format!("Not a {} file: {name}", crate::config::get().file_list.names()));
-    }
     match found {
-        Some(path) if !shown.ends_with('/') => Follow::Show(path, heading),
+        Some(path) if !shown.ends_with('/') && super::picker::listed(Path::new(&shown)) => Follow::Show(path, heading),
+        Some(path) if !shown.ends_with('/') => match read_code(&path) {
+            Ok(_) => Follow::Code(path, heading.as_deref().and_then(line)),
+            Err(why) => Follow::Refuse(why),
+        },
         _ => Follow::Refuse(format!("Can't open {shown}: no such file in this repo")),
     }
+}
+
+pub const CODE_LIMIT: u64 = 1 << 20;
+
+pub fn read_code(path: &Path) -> Result<Vec<u8>, String> {
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let cant = |e: std::io::Error| format!("Can't open {name}: {}", crate::error::io(&e));
+    if !std::fs::metadata(path).map_err(cant)?.is_file() {
+        return Err(format!("Not a text file: {name}"));
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path).map_err(cant)?, CODE_LIMIT + 1), &mut bytes).map_err(cant)?;
+    if bytes.len() as u64 > CODE_LIMIT {
+        return Err(format!("Too big to show: {name} is over {} MB", CODE_LIMIT >> 20));
+    }
+    if crate::render::media::looks_binary(&bytes) {
+        return Err(format!("Not a text file: {name}"));
+    }
+    Ok(bytes)
+}
+
+fn line(fragment: &str) -> Option<u32> {
+    let rest = fragment.strip_prefix('L')?;
+    let digits = rest.split_once('-').map_or(rest, |(start, _)| start);
+    digits.parse().ok().filter(|&n| n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The URL text with `%XX` decoded, or as written when the bytes aren't UTF-8.
@@ -404,7 +430,7 @@ mod tests {
         assert_eq!(follow("guide.md#caf%C3%A9", &dir), Follow::Show(dir.join("guide.md"), Some("café".into())));
         assert_eq!(follow("guide%2Emd", &dir), Follow::Show(dir.join("guide.md"), None));
         assert_eq!(follow("guide%2emd#a%20b", &dir), Follow::Show(dir.join("guide.md"), Some("a b".into())));
-        assert_eq!(follow("sh%2Ecommand", &dir), Follow::Refuse("Not a .md or .markdown file: sh.command".into()));
+        assert_eq!(follow("sh%2Ecommand", &dir), Follow::Refuse("Can't open sh.command: no such file in this repo".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -434,14 +460,37 @@ mod tests {
     }
 
     #[test]
-    fn a_local_file_that_is_not_markdown_never_opens() {
-        let dir = std::env::temp_dir().join(format!("mddog-refuse-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("x.app")).unwrap();
-        std::fs::write(dir.join("setup.command"), "").unwrap();
-        std::fs::write(dir.join("doc.pdf"), "").unwrap();
-        for (url, name) in [("setup.command", "setup.command"), ("doc.pdf#p", "doc.pdf"), ("file:///bin/sh", "sh")] {
-            assert_eq!(follow(url, &dir), Follow::Refuse(format!("Not a .md or .markdown file: {name}")));
+    fn a_local_text_file_opens_as_code_at_its_line() {
+        let dir = std::env::temp_dir().join(format!("mddog-code-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/app.ts"), "export const a = 1\n").unwrap();
+        std::fs::write(dir.join("Makefile"), "all:\n\ttrue\n").unwrap();
+        std::fs::write(dir.join("setup.command"), "#!/bin/sh\ntouch ran\n").unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let app = dir.join("src/app.ts");
+        assert_eq!(follow("src/app.ts", &dir), Follow::Code(app.clone(), None));
+        assert_eq!(follow("src/app.ts#L40", &dir), Follow::Code(app.clone(), Some(40)));
+        assert_eq!(follow("src/app.ts#L40-L63", &dir), Follow::Code(app.clone(), Some(40)));
+        assert_eq!(follow(&format!("file://{}/src/app.ts#L7", dir.display()), &dir.join("src")), Follow::Code(app.clone(), Some(7)));
+        for fragment in ["load", "L0", "Lx", "L4x", "l4", "L"] {
+            assert_eq!(follow(&format!("src/app.ts#{fragment}"), &dir), Follow::Code(app.clone(), None), "#{fragment}");
         }
+        assert_eq!(follow("Makefile", &dir), Follow::Code(dir.join("Makefile"), None));
+        assert_eq!(follow("setup.command", &dir), Follow::Code(dir.join("setup.command"), None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_local_file_that_is_not_text_never_opens() {
+        let dir = std::env::temp_dir().join(format!("mddog-refuse-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("doc.pdf"), b"%PDF-1.7\n\0\0\x93").unwrap();
+        std::fs::write(dir.join("big.log"), "x".repeat(CODE_LIMIT as usize + 1)).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(follow("doc.pdf#p", &dir), Follow::Refuse("Not a text file: doc.pdf".into()));
+        assert_eq!(follow("big.log", &dir), Follow::Refuse("Too big to show: big.log is over 1 MB".into()));
+        assert_eq!(follow("file:///bin/sh", &dir), Follow::Refuse("Can't open file:///bin/sh: no such file in this repo".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
