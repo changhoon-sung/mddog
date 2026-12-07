@@ -443,7 +443,7 @@ const clickSteps: ClickStep[] = [
   { id: 28, at: 'rest', keys: true, ms: 600 },
 ];
 
-const selectWord = 'mddog.pages.dev';
+const selectWord = 'mddog.dev';
 
 export function ClickDemo() {
   const [frame, inView] = useInView<HTMLDivElement>();

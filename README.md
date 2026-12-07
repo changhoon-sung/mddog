@@ -1,5 +1,5 @@
 <h1 align="center">
-  <a href="https://mddog.pages.dev"><img src="assets/logo.webp" width="160" alt="Logo"/></a><br/>
+  <a href="https://mddog.dev"><img src="assets/logo.webp" width="160" alt="Logo"/></a><br/>
   mddog
 </h1>
 
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://mddog.pages.dev"><picture>
+  <a href="https://mddog.dev"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/before-after-dark.webp">
     <img src="assets/before-after-light.webp" width="100%" alt="plan.md printed raw with cat, then rendered by mddog with a note, a diagram, a table, a diff, math, and a checklist"/>
   </picture></a>
@@ -41,14 +41,14 @@
 - **Keyboard-first:** Vim-style key bindings to navigate and find text, plus Vimium-style link labels
 - **Configurable themes:** use built-in GitHub and Obsidian themes or write your own
 
-See the [docs](https://mddog.pages.dev/docs) for more.
+See the [docs](https://mddog.dev/docs) for more.
 
 ## Docs
 
-- [Installation](https://mddog.pages.dev/docs#requirements)
-- [Feature details](https://mddog.pages.dev/docs/markdown)
-- [Claude Code plugin](https://mddog.pages.dev/docs/claude-code)
-- [Configuration](https://mddog.pages.dev/docs/config)
+- [Installation](https://mddog.dev/docs#requirements)
+- [Feature details](https://mddog.dev/docs/markdown)
+- [Claude Code plugin](https://mddog.dev/docs/claude-code)
+- [Configuration](https://mddog.dev/docs/config)
 
 ## Credits
 

@@ -6,7 +6,7 @@ Related docs:
 
 - `CONTRIBUTING.md`: checks, tests, releases, debug tools, and environment variables.
 - `docs/behavior.md`: the contract for keys and events, with a test for each row.
-- [Themes](https://mddog.pages.dev/docs/themes) on the docs site: how to write a theme.
+- [Themes](https://mddog.dev/docs/themes) on the docs site: how to write a theme.
 
 ## Bird's-eye view
 
@@ -148,7 +148,7 @@ A Claude Code plugin that shows a page in a pane next to the chat. It is TypeScr
 - `reference/`: development tools in Node and Python: GitHub page capture, grammar export, end-to-end checks, and the benchmark.
 - `website/`: the docs site, built with Fumadocs.
 - `docs/`: the behavior spec and notes on testing in real terminals.
-- `website/content/docs/`: the user docs, published at mddog.pages.dev.
+- `website/content/docs/`: the user docs, published at mddog.dev.
 
 ## Cross-cutting concerns
 

@@ -1,7 +1,7 @@
 // Serves the licensed Berkeley Mono files to the mddog site only.
 // Browsers always send Origin when CSS loads a font from another origin,
 // so a missing or foreign Origin means another site or a direct download.
-const ALLOWED = /^(https:\/\/([a-z0-9-]+\.)?mddog\.pages\.dev|http:\/\/localhost:517[3-5])$/;
+const ALLOWED = /^(https:\/\/(([a-z0-9-]+\.)?mddog\.pages\.dev|(www\.)?mddog\.dev)|http:\/\/localhost:517[3-5])$/;
 
 export default {
   async fetch(request, env) {

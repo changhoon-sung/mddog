@@ -127,7 +127,7 @@ jobs:
           cat > tap/Formula/mddog.rb <<EOF
           class Mddog < Formula
             desc "Render Markdown in the terminal the way a browser shows it"
-            homepage "https://mddog.pages.dev"
+            homepage "https://mddog.dev"
             license "MIT"
 
             on_macos do

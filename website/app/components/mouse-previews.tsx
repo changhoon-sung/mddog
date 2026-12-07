@@ -111,7 +111,7 @@ export function CodeCopyPreview({ className }: PreviewProps) {
               </span>
             }
           >
-            <span className="mdd-line">curl -fsSL https://mddog.pages.dev/install.sh | sh</span>
+            <span className="mdd-line">curl -fsSL https://mddog.dev/install.sh | sh</span>
           </CodeBlock>
         </Page>
         {pointer}

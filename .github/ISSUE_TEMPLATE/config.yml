@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/qu8n/mddog/discussions/new?category=q-a
     about: Ask anything about mddog.
   - name: Terminal compatibility
-    url: https://mddog.pages.dev/docs/compatibility
+    url: https://mddog.dev/docs/compatibility
     about: Check whether your setup has a known problem or workaround before you report a bug.

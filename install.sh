@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the latest mdd release.
-#   curl -fsSL https://mddog.pages.dev/install.sh | sh
+#   curl -fsSL https://mddog.dev/install.sh | sh
 # MDDOG_INSTALL_DIR picks the folder (default ~/.local/bin).
 set -eu
 

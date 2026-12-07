@@ -796,7 +796,7 @@ fn a_still_picture_leaves_out_the_buttons() {
     assert!(changed.iter().all(|&x| x > width * 3 / 4), "a still picture changed more than the button corner");
 }
 
-const ISSUE: &str = "## Install\n\nRun the install script, or use Homebrew\non macOS.\n\n- Linux: `curl -fsSL https://mddog.pages.dev/install.sh | sh`\n- macOS: `brew install qu8n/tap/mddog`\n\n```sh\nmdd README.md\n```\n";
+const ISSUE: &str = "## Install\n\nRun the install script, or use Homebrew\non macOS.\n\n- Linux: `curl -fsSL https://mddog.dev/install.sh | sh`\n- macOS: `brew install qu8n/tap/mddog`\n\n```sh\nmdd README.md\n```\n";
 
 fn gutter(src: &str) -> Engine {
     let e = engine(src);
