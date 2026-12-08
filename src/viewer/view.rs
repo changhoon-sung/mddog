@@ -1445,7 +1445,7 @@ impl Viewer {
             // An empty `#` is the top, as in a browser.
             Link::Anchor(id) if id.is_empty() => self.jump_to(0),
             Link::Anchor(id) => {
-                let Some(y) = self.engine.anchor_y(&id) else { return false };
+                let Some(y) = page_land_y(self.engine.anchor_y(&id), &id, &self.layout.blocks) else { return false };
                 self.jump_to(self.row_of(y))
             }
         }
@@ -2342,7 +2342,7 @@ impl Viewer {
 
     fn land_y(&self, land: &Land) -> Option<f64> {
         match land {
-            Land::Heading(id) => self.engine.anchor_y(id),
+            Land::Heading(id) => page_land_y(self.engine.anchor_y(id), id, &self.layout.blocks),
             Land::Line(n) => self.engine.code_line_y(0, *n),
         }
     }
@@ -2568,6 +2568,10 @@ fn current_choice(choices: &[config::Choice], follows: bool, now: &'static Theme
         .unwrap_or(0)
 }
 
+fn page_land_y(heading: Option<f64>, id: &str, blocks: &[crate::render::engine::Block]) -> Option<f64> {
+    heading.or_else(|| position::restore(blocks, position::Anchor { line: link::line(id)?, offset: 0.0 }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2586,6 +2590,18 @@ mod tests {
             let doc = crate::render::doc::parse(&code_page(&p(name), "graph TD\n"));
             assert!(matches!(doc.blocks[..], [crate::render::doc::Block::Code { .. }]), "{name} didn't show as code");
         }
+    }
+
+    #[test]
+    fn a_line_fragment_lands_a_page_on_the_block_that_holds_the_line() {
+        let block = |start, end, top| crate::render::engine::Block { start, end, top, height: 20.0 };
+        let blocks = [block(1, 1, 0.0), block(3, 120, 40.0), block(181, 181, 900.0), block(183, 300, 940.0)];
+        assert_eq!(page_land_y(None, "L200", &blocks), Some(940.0));
+        assert_eq!(page_land_y(None, "L181-L192", &blocks), Some(900.0));
+        assert_eq!(page_land_y(None, "L182", &blocks), Some(940.0));
+        assert_eq!(page_land_y(Some(12.0), "L40", &blocks), Some(12.0));
+        assert_eq!(page_land_y(None, "setup", &blocks), None);
+        assert_eq!(page_land_y(None, "L0", &blocks), None);
     }
 
     #[test]

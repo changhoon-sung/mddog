@@ -93,7 +93,7 @@ pub fn read_code(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn line(fragment: &str) -> Option<u32> {
+pub fn line(fragment: &str) -> Option<u32> {
     let rest = fragment.strip_prefix('L')?;
     let digits = rest.split_once('-').map_or(rest, |(start, _)| start);
     digits.parse().ok().filter(|&n| n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
