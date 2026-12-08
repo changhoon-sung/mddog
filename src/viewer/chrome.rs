@@ -1,8 +1,9 @@
 use super::app::{self, App, Hint};
+use super::ink::Ink;
 use super::keys;
 use super::themes;
 use crate::term::{self, Key};
-use crate::theme::{Palette, bg, fg};
+use crate::theme::Palette;
 
 const NOTICE_ROOM: usize = 30;
 
@@ -16,20 +17,18 @@ pub struct Chrome<'a> {
 }
 
 impl Chrome<'_> {
-    pub fn draw(&self, out: &mut String) {
-        let rows = self.rows;
+    pub fn draw(&self, out: &mut Vec<Ink>) {
+        let row = self.rows.saturating_sub(1);
         let (line, lw, _) = self.bottom();
         let p = &self.palette;
-        out.push_str(&format!("\x1b[{rows};1H\x1b[0m{}{}{line}{}", bg(p.bar_bg), fg(p.fg_muted), p.reset()));
+        out.extend([Ink::At(row, 0), Ink::Plain, Ink::Bg(p.bar_bg), Ink::Fg(p.fg_muted)]);
+        out.extend(line);
+        out.push(Ink::Reset(p.bg));
         if self.img_col > 0 && !self.app.help {
             self.sidebar(out);
         }
-        if self.app.prompt.is_some() {
-            let col = lw;
-            out.push_str(&format!("\x1b[{rows};{col}H\x1b[?25h"));
-        } else {
-            out.push_str("\x1b[?25l");
-        }
+        // The prompt's cursor sits on the last cell of its text, where typing goes.
+        out.push(Ink::Cursor(self.app.prompt.is_some().then(|| (row, (lw as u16).saturating_sub(1)))));
     }
 
     pub fn hint_at(&self, col: u16) -> Option<Key> {
@@ -37,7 +36,7 @@ impl Chrome<'_> {
         self.bottom().2.into_iter().find(|&(a, b, _)| x >= a && x < b).map(|(.., k)| k)
     }
 
-    fn bottom(&self) -> (String, usize, Vec<(usize, usize, Key)>) {
+    fn bottom(&self) -> (Vec<Ink>, usize, Vec<(usize, usize, Key)>) {
         let cols = usize::from(self.cols);
         let left = term::printable(&self.app.status(self.name));
         let base = term::width(&term::printable(&self.app.status_base(self.name))).max(NOTICE_ROOM.min(cols / 3));
@@ -67,19 +66,20 @@ impl Chrome<'_> {
         };
         let fill = cols.saturating_sub(lw + hw + right.len());
         line.push_str(&" ".repeat(fill));
+        let mut inks = vec![Ink::Text(line)];
         let mut spans = Vec::new();
         let mut at = lw + fill;
         for (k, l, key) in hints {
             let w = term::width(k) + term::width(l) + 3;
             spans.push((at, at + w - 2, key));
             at += w;
-            line.push_str(&format!("{}{k}{} {l}  ", fg(self.palette.fg_bright), fg(self.palette.fg_muted)));
+            inks.extend([Ink::Fg(self.palette.fg_bright), Ink::Text(k.to_string()), Ink::Fg(self.palette.fg_muted), Ink::Text(format!(" {l}  "))]);
         }
-        line.push_str(&right);
-        (line, lw, spans)
+        inks.push(Ink::Text(right));
+        (inks, lw, spans)
     }
 
-    fn sidebar(&self, out: &mut String) {
+    fn sidebar(&self, out: &mut Vec<Ink>) {
         if let Some(list) = &self.app.themes {
             self.theme_list(list, out);
             return;
@@ -109,54 +109,59 @@ impl Chrome<'_> {
             let pad = content.saturating_sub(term::width(&text));
             let p = &self.palette;
             let style = if active {
-                format!("{}{}", bg(p.selection_bg), fg(p.fg_bright))
+                vec![Ink::Bg(p.selection_bg), Ink::Fg(p.fg_bright)]
             } else if r == 1 {
-                format!("\x1b[1m{}", fg(p.fg_bright))
+                vec![Ink::Bold, Ink::Fg(p.fg_bright)]
             } else if r == 2 {
-                fg(p.border)
+                vec![Ink::Fg(p.border)]
             } else {
-                fg(p.fg_muted)
+                vec![Ink::Fg(p.fg_muted)]
             };
-            let reset = p.reset();
-            let line = fg(p.border);
-            let edge = match &thumb {
-                None if r == 2 => format!("{line}┤"),
-                None => format!("{line}│"),
-                Some(_) if r == 2 => format!("{line}──▏"),
-                Some(_) if r < 2 => format!("{line}  ▏"),
-                Some(t) if t.contains(&r) => format!("{line}▕{}│{line}▏", fg(p.fg_muted)),
-                Some(_) => format!("{line}▕ ▏"),
+            let line = |t: &str| [Ink::Fg(p.border), Ink::Text(t.into())];
+            let edge: Vec<Ink> = match &thumb {
+                None if r == 2 => line("┤").into(),
+                None => line("│").into(),
+                Some(_) if r == 2 => line("──▏").into(),
+                Some(_) if r < 2 => line("  ▏").into(),
+                Some(t) if t.contains(&r) => [line("▕").as_slice(), &[Ink::Fg(p.fg_muted), Ink::Text("│".into())], &line("▏")].concat(),
+                Some(_) => line("▕ ▏").into(),
             };
-            out.push_str(&format!("\x1b[{};1H{reset}{style}{text}{}{reset}{edge}{reset}", r + 1, " ".repeat(pad)));
+            out.extend([Ink::At(r as u16, 0), Ink::Reset(p.bg)]);
+            out.extend(style);
+            out.extend([Ink::Text(format!("{text}{}", " ".repeat(pad))), Ink::Reset(p.bg)]);
+            out.extend(edge);
+            out.push(Ink::Reset(p.bg));
         }
     }
 
-    fn theme_list(&self, list: &themes::List, out: &mut String) {
+    fn theme_list(&self, list: &themes::List, out: &mut Vec<Ink>) {
         let content = usize::from(self.img_col).saturating_sub(1);
         let p = &self.palette;
-        let reset = p.reset();
         for r in 0..view_rows(self.rows) {
             let i = r.checked_sub(app::TOC_HEADER as usize).map(|n| n + list.offset).filter(|&i| i < list.labels.len());
             let (text, style) = match (r, i) {
-                (1, _) => (" THEMES".to_string(), format!("\x1b[1m{}", fg(p.fg_bright))),
-                (2, _) => ("─".repeat(content), fg(p.border)),
+                (1, _) => (" THEMES".to_string(), vec![Ink::Bold, Ink::Fg(p.fg_bright)]),
+                (2, _) => ("─".repeat(content), vec![Ink::Fg(p.border)]),
                 (_, Some(i)) => {
                     let mark = if i == list.current { "•" } else { " " };
                     let label = format!(" {mark} {}", term::printable(&list.labels[i]));
                     let max = content.saturating_sub(1);
                     let label = if term::width(&label) > max { term::fit(&label, max.saturating_sub(1)).0 + "…" } else { label };
                     let style = match (i == list.sel, i == list.shown) {
-                        (true, shown) => format!("{}{}{}", if shown { "\x1b[1m" } else { "" }, bg(p.selection_bg), fg(p.fg_bright)),
-                        (false, true) => format!("\x1b[1m{}", fg(p.fg_bright)),
-                        (false, false) => fg(p.fg_muted),
+                        (true, true) => vec![Ink::Bold, Ink::Bg(p.selection_bg), Ink::Fg(p.fg_bright)],
+                        (true, false) => vec![Ink::Bg(p.selection_bg), Ink::Fg(p.fg_bright)],
+                        (false, true) => vec![Ink::Bold, Ink::Fg(p.fg_bright)],
+                        (false, false) => vec![Ink::Fg(p.fg_muted)],
                     };
                     (label, style)
                 }
-                _ => (String::new(), String::new()),
+                _ => (String::new(), vec![]),
             };
             let pad = content.saturating_sub(term::width(&text));
             let edge = if r == 2 { "┤" } else { "│" };
-            out.push_str(&format!("\x1b[{};1H{reset}{style}{text}{}{reset}{}{edge}{reset}", r + 1, " ".repeat(pad), fg(p.border)));
+            out.extend([Ink::At(r as u16, 0), Ink::Reset(p.bg)]);
+            out.extend(style);
+            out.extend([Ink::Text(format!("{text}{}", " ".repeat(pad))), Ink::Reset(p.bg), Ink::Fg(p.border), Ink::Text(edge.into()), Ink::Reset(p.bg)]);
         }
     }
 }
@@ -167,7 +172,7 @@ pub fn view_rows(rows: u16) -> usize {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Ink {
+enum Role {
     Title,
     Head,
     Rule,
@@ -176,7 +181,7 @@ enum Ink {
     Muted,
 }
 
-type Line = Vec<(usize, String, Ink)>;
+type Line = Vec<(usize, String, Role)>;
 
 const HELP_GAP: usize = 4;
 
@@ -184,30 +189,29 @@ pub fn help_max(cols: u16, rows: u16) -> u32 {
     help_lines(usize::from(cols)).len().saturating_sub(view_rows(rows)) as u32
 }
 
-pub fn help(out: &mut String, cols: u16, rows: u16, top: u32, p: &Palette) {
+pub fn help(out: &mut Vec<Ink>, cols: u16, rows: u16, top: u32, p: &Palette) {
     let cols = usize::from(cols);
     let rows = view_rows(rows);
     let lines = help_lines(cols);
     let top = (top as usize).min(lines.len().saturating_sub(rows));
-    let reset = p.reset();
-    out.push_str(&format!("{reset}{}", crate::term::CLEAR));
+    out.extend([Ink::Reset(p.bg), Ink::Clear]);
     for r in 0..rows {
         let i = top + r;
         let Some(line) = lines.get(i) else { break };
         let more = r + 1 == rows && i + 1 < lines.len();
         let left = lines.len() - i;
-        let more_line = [(lines[1].first().map_or(1, |s| s.0), if cols >= 36 { format!("↓ {left} more lines: j k or Space") } else { "↓ more: j k".into() }, Ink::Title)];
+        let more_line = [(lines[1].first().map_or(1, |s| s.0), if cols >= 36 { format!("↓ {left} more lines: j k or Space") } else { "↓ more: j k".into() }, Role::Title)];
         for (x, text, ink) in if more { &more_line[..] } else { &line[..] } {
-            let style = match ink {
-                Ink::Title => format!("\x1b[1m{}", fg(p.fg_bright)),
-                Ink::Head => format!("\x1b[1m{}", fg(p.fg_bright)),
-                Ink::Rule => fg(p.border),
-                Ink::Key => fg(p.link),
-                Ink::Text => fg(p.fg),
-                Ink::Muted => fg(p.fg_muted),
-            };
+            out.push(Ink::At(r as u16, *x as u16));
+            out.extend(match ink {
+                Role::Title | Role::Head => vec![Ink::Bold, Ink::Fg(p.fg_bright)],
+                Role::Rule => vec![Ink::Fg(p.border)],
+                Role::Key => vec![Ink::Fg(p.link)],
+                Role::Text => vec![Ink::Fg(p.fg)],
+                Role::Muted => vec![Ink::Fg(p.fg_muted)],
+            });
             let (text, _) = term::fit(&term::printable(text), cols.saturating_sub(*x));
-            out.push_str(&format!("\x1b[{};{}H{style}{text}{reset}", r + 1, x + 1));
+            out.extend([Ink::Text(text), Ink::Reset(p.bg)]);
         }
     }
 }
@@ -273,7 +277,7 @@ impl Columns {
     }
 }
 
-fn cell(lines: Vec<String>, ink: Ink) -> Cell {
+fn cell(lines: Vec<String>, ink: Role) -> Cell {
     lines.into_iter().map(|l| vec![(0, l, ink)]).collect()
 }
 
@@ -290,7 +294,7 @@ fn key_cell(keys: &[&str], width: usize) -> Cell {
         let x = if at > 0 { at + 1 } else { 0 };
         if or + w > width {
             if or > 0 {
-                lines.last_mut().into_iter().for_each(|l| l.push((x, "or".into(), Ink::Muted)));
+                lines.last_mut().into_iter().for_each(|l| l.push((x, "or".into(), Role::Muted)));
                 lines.push(vec![]);
             }
             let parts = wrap(k, width);
@@ -298,7 +302,7 @@ fn key_cell(keys: &[&str], width: usize) -> Cell {
             for (j, part) in parts.into_iter().enumerate() {
                 at = term::width(&part);
                 if let Some(l) = lines.last_mut() {
-                    l.push((0, part, Ink::Key));
+                    l.push((0, part, Role::Key));
                 }
                 if j + 1 < n {
                     lines.push(vec![]);
@@ -309,9 +313,9 @@ fn key_cell(keys: &[&str], width: usize) -> Cell {
         let line = lines.last_mut().into_iter();
         for l in line {
             if or > 0 {
-                l.push((x, "or".into(), Ink::Muted));
+                l.push((x, "or".into(), Role::Muted));
             }
-            l.push((x + or, k.to_string(), Ink::Key));
+            l.push((x + or, k.to_string(), Role::Key));
         }
         at = x + or + w;
     }
@@ -320,9 +324,9 @@ fn key_cell(keys: &[&str], width: usize) -> Cell {
 
 fn help_block(sec: &keys::Section, width: usize, cols: &Columns) -> Vec<Line> {
     let name = term::width(sec.name);
-    let mut lines: Vec<Line> = vec![vec![(0, sec.name.to_string(), Ink::Head), (name + 1, "─".repeat(width.saturating_sub(name + 1)), Ink::Rule)], vec![]];
+    let mut lines: Vec<Line> = vec![vec![(0, sec.name.to_string(), Role::Head), (name + 1, "─".repeat(width.saturating_sub(name + 1)), Role::Rule)], vec![]];
     for row in sec.rows {
-        lines.extend(cols.row(key_cell(row.keys, cols.key), cell(wrap(row.what, cols.action), Ink::Text)));
+        lines.extend(cols.row(key_cell(row.keys, cols.key), cell(wrap(row.what, cols.action), Role::Text)));
     }
     lines
 }
@@ -339,8 +343,8 @@ fn help_lines(cols: usize) -> Vec<Line> {
     let x0 = (cols.saturating_sub(if two { 2 * width + HELP_GAP } else { width })) / 2;
     let columns = Columns::fit(width);
     let blocks: Vec<Vec<Line>> = keys::SECTIONS.iter().map(|s| help_block(s, width, &columns)).collect();
-    let mut lines: Vec<Line> = vec![vec![], vec![(x0, "Keys".into(), Ink::Title)]];
-    lines.extend(wrap("Press ? or Esc to go back to the page", cols.saturating_sub(x0 + 1)).into_iter().map(|l| vec![(x0, l, Ink::Muted)]));
+    let mut lines: Vec<Line> = vec![vec![], vec![(x0, "Keys".into(), Role::Title)]];
+    lines.extend(wrap("Press ? or Esc to go back to the page", cols.saturating_sub(x0 + 1)).into_iter().map(|l| vec![(x0, l, Role::Muted)]));
     lines.push(vec![]);
     let stack = |bs: &[Vec<Line>]| -> Vec<Line> {
         let mut v = Vec::new();
@@ -370,7 +374,8 @@ fn help_lines(cols: usize) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{self, Rgb};
+    use crate::theme::{self, Rgb, bg, fg};
+    use crate::viewer::ink::sgr;
 
     fn dark() -> Palette {
         theme::builtin("github-dark").unwrap().palette
@@ -386,9 +391,10 @@ mod tests {
         let entries: Vec<app::Entry> = (0..4).map(|i| app::Entry { depth: 0, root: true, title: format!("h{i}"), row: i }).collect();
         let mut app = App::default();
         (app.entries, app.toc_visible, app.toc_list_height) = (entries, true, 4);
-        let mut out = String::new();
-        Chrome { app: &app, name: "a.md", cols: 80, rows: 8, img_col: 26, palette: light }.draw(&mut out);
-        help(&mut out, 80, 8, 0, &light);
+        let mut inks = Vec::new();
+        Chrome { app: &app, name: "a.md", cols: 80, rows: 8, img_col: 26, palette: light }.draw(&mut inks);
+        help(&mut inks, 80, 8, 0, &light);
+        let out = sgr(&inks);
         let grounds = [light.bg, light.bar_bg, light.selection_bg];
         let inks = [light.fg_muted, light.fg_bright, light.border, light.fg, light.link];
         let drawn = colors(&out);
@@ -422,7 +428,10 @@ mod tests {
     #[test]
     fn a_hovered_link_url_shows_cut_to_fit_unless_a_notice_or_help_is_up() {
         let mut app = App::default();
-        let line = |app: &App| Chrome { app, name: "a.md", cols: 80, rows: 24, img_col: 0, palette: dark() }.bottom();
+        let line = |app: &App| {
+            let (inks, lw, spans) = Chrome { app, name: "a.md", cols: 80, rows: 24, img_col: 0, palette: dark() }.bottom();
+            (sgr(&inks), lw, spans)
+        };
         assert!(app.set_link_url(Some("#intro".into())) && !app.set_link_url(Some("#intro".into())));
         assert!(line(&app).0.starts_with(" #intro "));
         assert_eq!(keys(&Chrome { app: &app, name: "a.md", cols: 80, rows: 24, img_col: 0, palette: dark() }).len(), 3);
@@ -452,8 +461,9 @@ mod tests {
         let entries = vec![app::Entry { depth: 0, root: true, title: "Intro".into(), row: 0 }, app::Entry { depth: 1, root: false, title: "Setup".into(), row: 5 }];
         let mut app = App::default();
         (app.entries, app.toc_visible, app.toc_list_height) = (entries, true, 4);
-        let mut out = String::new();
-        Chrome { app: &app, name: "a.md", cols: 80, rows: 10, img_col: 26, palette: dark() }.draw(&mut out);
+        let mut inks = Vec::new();
+        Chrome { app: &app, name: "a.md", cols: 80, rows: 10, img_col: 26, palette: dark() }.draw(&mut inks);
+        let out = sgr(&inks);
         assert!(out.contains("\x1b[2;1H") && out.split("\x1b[2;1H").nth(1).unwrap().contains(" TABLE OF CONTENTS"));
         assert!(out.contains(" Intro") && out.contains("   Setup"));
         assert!(!out.contains("01") && !out.contains('•') && !out.contains('▎') && !out.contains("more"));
@@ -476,9 +486,9 @@ mod tests {
     fn sidebar(entries: Vec<app::Entry>, offset: u32) -> String {
         let mut app = App::default();
         (app.entries, app.toc_visible, app.toc_list_height, app.toc_offset) = (entries, true, 6, offset);
-        let mut out = String::new();
-        Chrome { app: &app, name: "a.md", cols: 80, rows: 10, img_col: 26, palette: dark() }.draw(&mut out);
-        out
+        let mut inks = Vec::new();
+        Chrome { app: &app, name: "a.md", cols: 80, rows: 10, img_col: 26, palette: dark() }.draw(&mut inks);
+        sgr(&inks)
     }
 
     fn edges(entries: usize, offset: u32) -> Vec<String> {
@@ -538,8 +548,9 @@ mod tests {
     #[test]
     fn help_colors_the_keys_and_marks_their_alternates() {
         let p = dark();
-        let mut out = String::new();
-        help(&mut out, 120, 200, 0, &p);
+        let mut inks = Vec::new();
+        help(&mut inks, 120, 200, 0, &p);
+        let out = sgr(&inks);
         assert!(out.contains(&format!("{}Ctrl-p", fg(p.link))) && !out.contains(&format!("\x1b[1m{}Ctrl-p", fg(p.link))));
         assert!(out.contains(&format!("{}or{}", fg(p.fg_muted), p.reset())) && out.contains(&format!("{}Ctrl-e", fg(p.link))));
         assert!(out.contains(&format!("{}──", fg(p.border))) && !out.contains("┌") && !out.contains("│"));
