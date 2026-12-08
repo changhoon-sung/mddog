@@ -72,6 +72,7 @@ The pty tests need a `/dev/shm` bigger than Docker's 64 MB default, so pass `--s
 | `MDDOG_CACHE_DIR=DIR` | `mdd` | Use `DIR` as the cache root in place of `~/Library/Caches/mddog` on macOS or `$XDG_CACHE_HOME/mddog` (default `~/.cache/mddog`) on Linux |
 | `TERM_PROGRAM=herdr` | `mdd` | Use herdr's storage limit, and send selection and search changes as bands (an XTVERSION reply that starts with `libghostty` does the same) |
 | `TERM_PROGRAM=rex` | `mdd` | Use Rex's storage limit, send selection and search changes as bands, and take an 80x24 pane at 640x384 px as not shown yet (an XTVERSION reply that starts with `rex ` does the same) |
+| `GHOSTTY_RESOURCES_DIR` | `mdd` | On macOS, with an XTVERSION reply that starts with `ghostty`, draw the page in Display P3. Only the Ghostty app sets it, not apps built on libghostty such as Herdr |
 | `OSC7577_TOKEN` | `mdd` | Sign the session resume report (OSC 7577) with it. `mdd` removes it from its environment at startup, so the programs it runs never get it |
 | `EDITOR` | `mdd` | The editor for `e` |
 | `XDG_CONFIG_HOME` | `mdd` | Where to look for `mddog/config.toml` |

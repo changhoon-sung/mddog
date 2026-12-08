@@ -8,6 +8,7 @@ description: Which terminal emulators and multiplexers mddog runs in, and how to
 | Terminal | Supported | Notes |
 |---|---|---|
 | Ghostty | <Yes /> | None |
+| Herdr | <Yes /> | <ul><li>A new tab that starts mddog directly can be the wrong size for a few seconds</li><li>Over SSH, a copy larger than about 1 MB doesn't reach the clipboard</li></ul> |
 | iTerm2 | <Yes /> | `Cmd-c`/`Super-c` doesn't reach mddog because iTerm2 uses it for its own copy. As a workaround, set [`copy_on_select = true`](/docs/config#copy_on_select) to automatically copy a selection |
 | kitty | <Yes /> | None |
 | Konsole | <Yes /> | `Super-c` copies the whole file instead of the selection, because Konsole sends it to mddog as `c`. As a workaround, set [`copy_on_select = true`](/docs/config#copy_on_select). Konsole before 24.12 ignores OSC 52, so copying needs `wl-copy`, `xclip`, or `xsel` installed |
@@ -21,7 +22,7 @@ description: Which terminal emulators and multiplexers mddog runs in, and how to
 
 | Multiplexer | Supported | Notes |
 |---|---|---|
-| herdr | <Yes /> | <ul><li>Feels slow in every terminal except Ghostty ([herdr#5512](https://github.com/herdrdev/herdr/issues/5512)). Starting herdr with `TERM_PROGRAM=ghostty herdr` fixes the lag, but then herdr also treats the terminal as Ghostty for notifications and focus</li><li>With Ghostty over SSH, a copy larger than about 220 KB doesn't reach the clipboard</li><li>In an unsupported terminal such as Warp, mddog runs anyway instead of showing an error, because herdr replaces `TERM_PROGRAM` and mddog can't tell which terminal it's in</li></ul> |
+| Herdr TUI (v1) | <Yes /> | <ul><li>Feels slow in every terminal except Ghostty ([herdr#5512](https://github.com/herdrdev/herdr/issues/5512)). Starting herdr with `TERM_PROGRAM=ghostty herdr` fixes the lag, but then herdr also treats the terminal as Ghostty for notifications and focus</li><li>With Ghostty over SSH, a copy larger than about 220 KB doesn't reach the clipboard</li><li>In an unsupported terminal such as Warp, mddog runs anyway instead of showing an error, because herdr replaces `TERM_PROGRAM` and mddog can't tell which terminal it's in</li></ul> |
 | tmux | <Yes /> | <ul><li>Needs tmux 3.9 or later, built with images. Until 3.9 is out, install it with `brew install --HEAD tmux`. In any other tmux, mddog shows an error</li><li>Scrolling can lag over a slow connection, because tmux sends much more image data than mddog does alone</li></ul> |
 | screen | <No /> | Can't show images |
 | zellij | <No /> | <ul><li>zellij 0.46 leaves old images on screen when you scroll back up. A fix is waiting in [zellij#5648](https://github.com/zellij-org/zellij/pull/5648)</li><li>In iTerm2, images also draw at half size, even with that fix</li></ul> |

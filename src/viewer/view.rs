@@ -38,7 +38,7 @@ const FOLD_IDLE: Duration = Duration::from_secs(1);
 const LINK_REST: Duration = Duration::from_millis(200);
 /// The X11 name for the arrow, sent with OSC 22 off text, links and buttons.
 const DEFAULT_POINTER: &str = "left_ptr";
-const SUPPORTED: &str = "Ghostty, iTerm2, Kitty, Konsole, WezTerm, or Rex";
+const SUPPORTED: &str = "Ghostty, Herdr, iTerm2, Kitty, Konsole, WezTerm, or Rex";
 
 /// Why mddog won't run here, when the environment alone tells. Checked before anything goes to the terminal.
 pub fn refusal() -> Option<String> {
@@ -165,6 +165,16 @@ fn pixel_spot((x, y): (u16, u16), (cell_w, cell_h): (u32, u32), (cols, rows): (u
         return Spot { cell: (cell.0.min(cols.max(1)), cell.1.min(rows.max(1))), sub: None };
     }
     Spot { cell, sub: Some((cx.fract(), cy.fract())) }
+}
+
+const HC_STAND_IN_CELL: (u16, u16) = (9, 18);
+
+fn hc_stand_in(size: Size, cell: Option<(u16, u16)>) -> bool {
+    (size.cols, size.rows, size.xpix, size.ypix) == (120, 40, 0, 0) && cell == Some(HC_STAND_IN_CELL)
+}
+
+fn live_cell_px(live: Option<(u16, u16)>, size: Size) -> Option<(u32, u32)> {
+    live.filter(|&(w, h)| size.xpix == 0 && w > 0 && h > 0).map(|(w, h)| (u32::from(w), u32::from(h)))
 }
 
 /// Device pixels per CSS pixel on the page: the display's scale, zoomed by how much the cell grew since
@@ -332,6 +342,8 @@ pub struct Viewer {
     born: Instant,
     /// When the last resize not yet taken was sent: the size read then is the one it sent.
     resize_sent: Option<Instant>,
+    live_cell: Option<(u16, u16)>,
+    cell_moved: bool,
     /// When to ask for the scheme again, after a start with no background answer.
     scheme_due: Option<Instant>,
 }
@@ -536,6 +548,8 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
         last_jump: None,
         born: Instant::now(),
         resize_sent: None,
+        live_cell: None,
+        cell_moved: false,
         scheme_due,
         resize: app::Debounce::default(),
         quit: false,
@@ -712,11 +726,23 @@ impl Viewer {
             }
             Event::Resize(sent) => {
                 self.resize_sent = Some(sent);
+                if self.tty.size().xpix == 0 && self.probe.cell.is_some() {
+                    self.tty.write(b"\x1b[16t");
+                    self.tty.flush();
+                }
                 // The first real size of a Rex block skips the wait: nothing of the page shows until it comes.
                 let now = Instant::now();
                 let waiting = self.probe.rex() && self.size.unknown(true);
                 self.resize.poke(if waiting { now.checked_sub(app::RESIZE_DEBOUNCE).unwrap_or(now) } else { now });
                 self.glide.take().is_some()
+            }
+            Event::Cell(c) => {
+                if self.live_cell.or(self.probe.cell) != Some(c) && !hc_stand_in(self.tty.size(), Some(c)) {
+                    self.live_cell = Some(c);
+                    self.cell_moved = true;
+                    self.resize.poke(Instant::now());
+                }
+                false
             }
             Event::Scheme(_) if self.probe.background => {
                 self.tty.write(term::BACKGROUND_QUERY.as_bytes());
@@ -1704,7 +1730,16 @@ impl Viewer {
             self.display = screen::display_scale();
         }
         self.start = start;
-        (self.cell_w, self.cell_h) = self.probe.cell_px(self.size, self.display);
+        if let Some(c) = self.live_cell.filter(|&c| hc_stand_in(self.start, self.probe.cell) && c != HC_STAND_IN_CELL) {
+            self.probe.cell = Some(c);
+            self.live_cell = None;
+            self.start = self.size;
+            if !cfg!(target_os = "macos") {
+                screen::follow_cell(c.1);
+                self.display = screen::display_scale();
+            }
+        }
+        (self.cell_w, self.cell_h) = live_cell_px(self.live_cell, self.size).unwrap_or_else(|| self.probe.cell_px(self.size, self.display));
         let base = self.probe.cell_px(self.start, self.display).1;
         self.scale = page_scale(self.display, self.cell_h, base);
         if trace::enabled() {
@@ -2103,10 +2138,11 @@ impl Viewer {
             self.show();
         }
         let due = self.resize.due(Instant::now());
-        if due && self.tty.size() == self.size {
+        let cell_moved = due && std::mem::take(&mut self.cell_moved);
+        if due && !cell_moved && self.tty.size() == self.size {
             self.resize_sent = None;
         }
-        if due && self.tty.size() != self.size {
+        if due && (cell_moved || self.tty.size() != self.size) {
             trace::mark("resize");
             if !self.opened {
                 self.take_size();
@@ -2506,6 +2542,7 @@ fn input_loop(fd: i32, tx: Sender<Event>, paused: Arc<AtomicBool>, first: Vec<u8
                 Input::Gone(id) => Event::Gone(id),
                 Input::Scheme(dark) => Event::Scheme(dark),
                 Input::Background(dark) => Event::Background(dark),
+                Input::Cell(c) => Event::Cell(c),
             };
             if tx.send(e).is_err() {
                 return;
@@ -2573,6 +2610,24 @@ mod tests {
         assert_eq!(image_wait(Some(now + LATE_LIMIT), 2, now), (true, Some(now + LATE_LIMIT)));
         assert_eq!(image_wait(Some(now + LATE_LIMIT), 0, now), (true, None));
         assert_eq!(image_wait(None, 0, now), (false, None));
+    }
+
+    #[test]
+    fn herdr_core_s_size_before_a_window_shows_the_pane_is_a_stand_in() {
+        let stand_in = Size { cols: 120, rows: 40, xpix: 0, ypix: 0 };
+        assert!(hc_stand_in(stand_in, Some((9, 18))));
+        assert!(!hc_stand_in(stand_in, Some((17, 37))));
+        assert!(!hc_stand_in(Size { cols: 116, rows: 37, ..stand_in }, Some((9, 18))));
+        assert!(!hc_stand_in(Size { xpix: 1080, ypix: 720, ..stand_in }, Some((9, 18))));
+    }
+
+    #[test]
+    fn a_later_cell_answer_counts_only_without_window_pixels() {
+        let herdr = Size { cols: 106, rows: 33, xpix: 0, ypix: 0 };
+        assert_eq!(live_cell_px(Some((20, 44)), herdr), Some((20, 44)));
+        assert_eq!(page_scale(2.0, 44, 37), 2.0 * 44.0 / 37.0);
+        assert_eq!(live_cell_px(Some((20, 44)), Size { xpix: 2120, ypix: 1452, ..herdr }), None);
+        assert_eq!(live_cell_px(None, herdr), None);
     }
 
     #[test]

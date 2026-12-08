@@ -19,6 +19,7 @@ pub enum Event {
     Gone(u32),
     Scheme(bool),
     Background(bool),
+    Cell((u16, u16)),
     /// When the signal came.
     Resize(std::time::Instant),
     FileChanged,

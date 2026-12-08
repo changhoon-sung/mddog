@@ -173,6 +173,7 @@ pub struct Probe {
     pub kitty_temp: bool,
     pub kitty_direct: bool,
     pub tmux: bool,
+    pub ghostty_app: bool,
     pub sync: bool,
     pub pixel_mouse: bool,
     pub dark: Option<bool>,
@@ -225,7 +226,7 @@ impl Probe {
     }
 
     pub fn display_p3(&self) -> bool {
-        cfg!(target_os = "macos") && self.ghostty()
+        cfg!(target_os = "macos") && self.ghostty() && self.ghostty_app
     }
 
     /// Rex, which answers `XTVERSION` as `rex 0.1.0-preview.20`.
@@ -335,11 +336,20 @@ impl Tty {
         if find_da1(&buf).is_some() && graphics_replies(&buf) < 3 {
             self.read_timeout(&mut buf, Instant::now() + GRAPHICS_GRACE, |b| graphics_replies(b) >= 3);
         }
+        if find_da1(&buf).is_some() && graphics_replies(&buf) == 0 && String::from_utf8_lossy(&buf).contains("P>|ghostty") {
+            let until = Instant::now() + GRAPHICS_RETRY;
+            while graphics_replies(&buf) == 0 && Instant::now() < until {
+                self.write(b"\x1b_Gi=4001,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+                self.flush();
+                self.read_timeout(&mut buf, (Instant::now() + GRAPHICS_GRACE).min(until), |b| graphics_replies(b) > 0);
+            }
+        }
         kitty::shm_unlink(&shm_name);
         let _ = std::fs::remove_file(&temp_path);
         crate::trace::log(format_args!("probe {}", buf.escape_ascii()));
         let (mut p, keys) = parse_probe(&buf);
         p.tmux = std::env::var_os("TMUX").is_some();
+        p.ghostty_app = std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some();
         (p, keys)
     }
 }
@@ -376,6 +386,7 @@ fn dark_background(s: &str) -> Option<bool> {
 
 /// How long to wait for graphics replies that follow the DA1 reply.
 const GRAPHICS_GRACE: Duration = Duration::from_millis(150);
+const GRAPHICS_RETRY: Duration = Duration::from_secs(1);
 
 fn graphics_replies(b: &[u8]) -> usize {
     let s = String::from_utf8_lossy(b);
@@ -390,14 +401,19 @@ fn probe_end(buf: &[u8]) -> Option<usize> {
     Some(last.map_or(da1, |l| l.max(da1)).min(buf.len()))
 }
 
+fn cell_reply(params: &str) -> Option<(u16, u16)> {
+    let nums: Vec<u16> = params.strip_prefix("6;")?.split(';').filter_map(|n| n.parse().ok()).collect();
+    match nums[..] {
+        [h, w] => Some((w, h)),
+        _ => None,
+    }
+}
+
 fn parse_probe(buf: &[u8]) -> (Probe, Vec<u8>) {
     let mut p = Probe::default();
     let s = String::from_utf8_lossy(buf).into_owned();
     if let Some(i) = s.find("[6;") {
-        let nums: Vec<u16> = s[i + 3..].split('t').next().unwrap_or("").split(';').filter_map(|n| n.parse().ok()).collect();
-        if let [h, w] = nums[..] {
-            p.cell = Some((w, h));
-        }
+        p.cell = cell_reply(s[i + 1..].split('t').next().unwrap_or(""));
     }
     if let Some(i) = s.find("P>|") {
         p.version = s[i + 3..].split('\x1b').next().unwrap_or("").to_string();
@@ -678,6 +694,7 @@ pub enum Input {
     Gone(u32),
     Scheme(bool),
     Background(bool),
+    Cell((u16, u16)),
 }
 
 pub fn parse_keys(buf: &mut Vec<u8>, flush_esc: bool) -> Vec<Key> {
@@ -685,7 +702,7 @@ pub fn parse_keys(buf: &mut Vec<u8>, flush_esc: bool) -> Vec<Key> {
         .into_iter()
         .filter_map(|i| match i {
             Input::Key(k) => Some(k),
-            Input::Gone(_) | Input::Scheme(_) | Input::Background(_) => None,
+            Input::Gone(_) | Input::Scheme(_) | Input::Background(_) | Input::Cell(_) => None,
         })
         .collect()
 }
@@ -732,6 +749,7 @@ pub fn parse_input(buf: &mut Vec<u8>, flush_esc: bool) -> Vec<Input> {
                     (b'~', "4" | "8") => keys.push(Input::Key(Key::End)),
                     (b'u', p) => keys.extend(csi_u(p).map(Input::Key)),
                     (b'n', p) => keys.extend(scheme(p).map(Input::Scheme)),
+                    (b't', p) => keys.extend(cell_reply(p).map(Input::Cell)),
                     (b'M' | b'm', p) if p.starts_with('<') => {
                         let code: u32 = p[1..].split(';').next().and_then(|x| x.parse().ok()).unwrap_or(0);
                         let side = |(c, r)| if code & 1 == 0 { Key::WheelLeft(c, r) } else { Key::WheelRight(c, r) };
@@ -880,6 +898,13 @@ mod tests {
     }
 
     #[test]
+    fn only_the_ghostty_app_shows_image_pixels_as_display_p3() {
+        let libghostty = Probe { version: "ghostty 1.3.2-dev".into(), ..Probe::default() };
+        assert!(!libghostty.display_p3());
+        assert_eq!(Probe { ghostty_app: true, ..libghostty }.display_p3(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
     fn refuses_by_the_environment() {
         let env_with = |vars: &'static [(&str, &str)], images: bool| refused_by_env(|k| vars.iter().find(|v| v.0 == k).map(|v| v.1.into()), || images);
         let env = |vars| env_with(vars, false);
@@ -922,6 +947,12 @@ mod tests {
         assert_eq!(scheme_ask(true), BACKGROUND_QUERY);
         assert_eq!(scheme_ask(false), SCHEME_REQUERY);
         assert_eq!(SCHEME_REQUERY, format!("\x1b[?996n{BACKGROUND_QUERY}"));
+    }
+
+    #[test]
+    fn a_cell_size_report_is_no_key() {
+        let mut b = b"\x1b[6;44;20tj\x1b[4;1320;1860t".to_vec();
+        assert_eq!(parse_input(&mut b, true), vec![Input::Cell((20, 44)), Input::Key(Key::Char('j'))]);
     }
 
     #[test]
