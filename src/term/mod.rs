@@ -318,6 +318,64 @@ impl Tty {
     /// Asks the terminal what it can do, and waits up to `timeout` for the answer. Returns the bytes that came
     /// after it, which are keys. The shared memory and temp file the graphics queries name live only for the probe.
     pub fn probe(&mut self, timeout: Duration) -> (Probe, Vec<u8>) {
+        let (mut asking, query) = Asking::start(timeout);
+        self.write(query.as_bytes());
+        self.flush();
+        loop {
+            match asking.step(Instant::now()) {
+                Step::Done => break,
+                Step::Send(again, until) => {
+                    self.write(again.as_bytes());
+                    self.flush();
+                    self.read_answer(&mut asking, until);
+                }
+                Step::Wait(until) => self.read_answer(&mut asking, until),
+            }
+        }
+        let (p, keys) = asking.finish();
+        (p, keys)
+    }
+
+    fn read_answer(&mut self, asking: &mut Asking, until: Instant) {
+        let mut buf = std::mem::take(&mut asking.buf);
+        self.read_timeout(&mut buf, until, |b| asking.answered(b));
+        asking.buf = buf;
+    }
+}
+
+/// A capability probe under way. Its host sends the query, feeds it every reply that comes, and calls `step` until
+/// it is done. The terminal host reads the replies from the tty; the Neovim host gets them from `TermResponse`.
+pub struct Asking {
+    shm_name: String,
+    temp_path: String,
+    pub buf: Vec<u8>,
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// Waiting for the DA1 reply that ends the replies, until the timeout.
+    Da1(Instant),
+    /// DA1 came, and some graphics replies may come after it.
+    Grace(Instant),
+    /// Ghostty answered no graphics query. Asks again until `.0`, waiting for each until `.1`.
+    Retry(Instant, Instant),
+    Done,
+}
+
+/// What a probe's host does next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Waits for replies until then, or until `Asking::answered` says the stage is over.
+    Wait(Instant),
+    /// Sends the bytes to the terminal, then waits.
+    Send(String, Instant),
+    Done,
+}
+
+impl Asking {
+    /// Starts a probe that waits up to `timeout` for the terminal, and the query to send it.
+    pub fn start(timeout: Duration) -> (Asking, String) {
         let (shm_name, temp_path) = (kitty::shm_name(), kitty::temp_path("q"));
         let _ = kitty::shm_write(&shm_name, &[0, 0, 0]);
         let _ = crate::tmp::write_private(std::path::Path::new(&temp_path), &[0, 0, 0]);
@@ -327,30 +385,73 @@ impl Tty {
             b64(&shm_name),
             b64(&temp_path)
         );
-        self.write(q.as_bytes());
-        self.flush();
-        let mut buf = Vec::new();
-        self.read_timeout(&mut buf, Instant::now() + timeout, |b| find_da1(b).is_some());
-        // herdr answers the graphics queries after the DA1 reply. Without this wait, the late replies would
-        // read as no graphics, and then as keys.
-        if find_da1(&buf).is_some() && graphics_replies(&buf) < 3 {
-            self.read_timeout(&mut buf, Instant::now() + GRAPHICS_GRACE, |b| graphics_replies(b) >= 3);
+        (Asking { shm_name, temp_path, buf: Vec::new(), stage: Stage::Da1(Instant::now() + timeout) }, q)
+    }
+
+    pub fn feed(&mut self, reply: &[u8]) {
+        self.buf.extend_from_slice(reply);
+    }
+
+    /// Whether `buf` ends the current stage, so its wait can stop early.
+    pub fn answered(&self, buf: &[u8]) -> bool {
+        match self.stage {
+            Stage::Da1(_) => find_da1(buf).is_some(),
+            Stage::Grace(_) => graphics_replies(buf) >= 3,
+            Stage::Retry(..) => graphics_replies(buf) > 0,
+            Stage::Done => true,
         }
-        if find_da1(&buf).is_some() && graphics_replies(&buf) == 0 && String::from_utf8_lossy(&buf).contains("P>|ghostty") {
-            let until = Instant::now() + GRAPHICS_RETRY;
-            while graphics_replies(&buf) == 0 && Instant::now() < until {
-                self.write(b"\x1b_Gi=4001,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
-                self.flush();
-                self.read_timeout(&mut buf, (Instant::now() + GRAPHICS_GRACE).min(until), |b| graphics_replies(b) > 0);
+    }
+
+    pub fn step(&mut self, now: Instant) -> Step {
+        let answered = self.answered(&self.buf);
+        match self.stage {
+            Stage::Da1(until) if !answered && now < until => Step::Wait(until),
+            Stage::Da1(_) if !answered => self.done(),
+            // herdr answers the graphics queries after the DA1 reply. Without this wait, the late replies would
+            // read as no graphics, and then as keys.
+            Stage::Da1(_) if graphics_replies(&self.buf) < 3 => {
+                self.stage = Stage::Grace(now + GRAPHICS_GRACE);
+                self.step(now)
             }
+            Stage::Grace(until) if !answered && now < until => Step::Wait(until),
+            Stage::Da1(_) | Stage::Grace(_) => {
+                if graphics_replies(&self.buf) == 0 && String::from_utf8_lossy(&self.buf).contains("P>|ghostty") {
+                    self.retry(now, now + GRAPHICS_RETRY)
+                } else {
+                    self.done()
+                }
+            }
+            Stage::Retry(_, wait) if !answered && now < wait => Step::Wait(wait),
+            Stage::Retry(until, _) if !answered && now < until => self.retry(now, until),
+            Stage::Retry(..) | Stage::Done => self.done(),
         }
-        kitty::shm_unlink(&shm_name);
-        let _ = std::fs::remove_file(&temp_path);
-        crate::trace::log(format_args!("probe {}", buf.escape_ascii()));
-        let (mut p, keys) = parse_probe(&buf);
+    }
+
+    fn retry(&mut self, now: Instant, until: Instant) -> Step {
+        let wait = (now + GRAPHICS_GRACE).min(until);
+        self.stage = Stage::Retry(until, wait);
+        Step::Send("\x1b_Gi=4001,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\".into(), wait)
+    }
+
+    fn done(&mut self) -> Step {
+        self.stage = Stage::Done;
+        Step::Done
+    }
+
+    /// What the replies say, and the bytes after them, which are keys.
+    pub fn finish(self) -> (Probe, Vec<u8>) {
+        crate::trace::log(format_args!("probe {}", self.buf.escape_ascii()));
+        let (mut p, keys) = parse_probe(&self.buf);
         p.tmux = std::env::var_os("TMUX").is_some();
         p.ghostty_app = std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some();
         (p, keys)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        kitty::shm_unlink(&self.shm_name);
+        let _ = std::fs::remove_file(&self.temp_path);
     }
 }
 
@@ -847,6 +948,49 @@ pub fn parse_input(buf: &mut Vec<u8>, flush_esc: bool) -> Vec<Input> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_waits_for_da1_then_late_graphics_then_retries_ghostty() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let all = b"\x1b_Gi=4001;OK\x1b\\\x1b_Gi=4002;OK\x1b\\\x1b_Gi=4003;OK\x1b\\";
+        // Every reply before DA1: done at once.
+        let (mut a, q) = Asking::start(Duration::from_secs(1));
+        assert!(q.ends_with("\x1b[c") && q.contains("a=q,t=s"));
+        assert_eq!(a.step(t0), Step::Wait(a_until(&a)));
+        a.feed(all);
+        a.feed(b"\x1b[?62;22c");
+        assert_eq!(a.step(ms(5)), Step::Done);
+        assert!(a.finish().0.kitty_shm);
+        // No answer: done at the timeout, unanswered.
+        let (mut a, _) = Asking::start(Duration::from_millis(100));
+        assert!(matches!(a.step(t0), Step::Wait(_)));
+        assert_eq!(a.step(ms(200)), Step::Done);
+        assert!(!a.finish().0.answered);
+        // Graphics after DA1, as herdr answers: a grace wait.
+        let (mut a, _) = Asking::start(Duration::from_secs(1));
+        a.feed(b"\x1b[?62;22c");
+        assert_eq!(a.step(ms(10)), Step::Wait(ms(10) + GRAPHICS_GRACE));
+        a.feed(all);
+        assert_eq!(a.step(ms(20)), Step::Done);
+        // Ghostty with no graphics reply: asks again until one comes.
+        let (mut a, _) = Asking::start(Duration::from_secs(1));
+        a.feed(b"\x1bP>|ghostty 1.2\x1b\\\x1b[?62;22c");
+        assert!(matches!(a.step(ms(10)), Step::Wait(_)));
+        let Step::Send(again, wait) = a.step(ms(10) + GRAPHICS_GRACE) else { panic!() };
+        assert!(again.contains("i=4001") && wait > ms(10) + GRAPHICS_GRACE);
+        assert!(matches!(a.step(wait), Step::Send(..)));
+        a.feed(b"\x1b_Gi=4001;OK\x1b\\");
+        assert_eq!(a.step(wait), Step::Done);
+        assert!(a.finish().0.kitty_direct);
+    }
+
+    fn a_until(a: &Asking) -> Instant {
+        match a.stage {
+            Stage::Da1(t) => t,
+            s => panic!("{s:?}"),
+        }
+    }
 
     #[test]
     fn a_hyperlink_wraps_spaces_and_encodes_what_could_end_it() {
