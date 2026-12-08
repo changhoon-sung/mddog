@@ -548,6 +548,35 @@ pub fn pointer(shape: &str) -> String {
     format!("\x1b]22;{shape}\x1b\\")
 }
 
+/// The cell size in pixels of the terminal that process `pid` runs in, as Neovim's TUI does: `ps` names its tty and
+/// `TIOCGWINSZ` on that tty gives the window in cells and pixels. Says why when it can't tell; it never guesses.
+pub fn cell_px_of(pid: u32) -> Result<(u32, u32), String> {
+    let ps = std::process::Command::new("ps").args(["-o", "tty=", "-p", &pid.to_string()]).stderr(std::process::Stdio::null()).output();
+    let ps = ps.map_err(|e| format!("can't run ps to find Neovim's terminal: {}", crate::error::io(&e)))?;
+    let name = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+    if !ps.status.success() || name.is_empty() {
+        return Err(format!("ps finds no process {pid} for Neovim's terminal"));
+    }
+    if name.starts_with('?') {
+        return Err("Neovim's terminal interface has no terminal".into());
+    }
+    let path = if name.starts_with('/') { name } else { format!("/dev/{name}") };
+    let tty = std::os::unix::fs::OpenOptionsExt::custom_flags(OpenOptions::new().read(true), libc::O_NOCTTY)
+        .open(&path)
+        .map_err(|e| format!("can't open Neovim's terminal {path}: {}", crate::error::io(&e)))?;
+    cell_px_in(size_of(tty.as_raw_fd()), &path)
+}
+
+fn cell_px_in(size: Size, path: &str) -> Result<(u32, u32), String> {
+    if size.cols == 0 || size.rows == 0 {
+        return Err(format!("{path} reports no size"));
+    }
+    if size.xpix == 0 || size.ypix == 0 {
+        return Err(format!("the terminal on {path} doesn't report its size in pixels. Set cell_size in the Neovim plugin's setup"));
+    }
+    Ok((u32::from(size.xpix / size.cols), u32::from(size.ypix / size.rows)))
+}
+
 pub fn size_of(fd: i32) -> Size {
     let mut ws = libc::winsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCGWINSZ writes one winsize through the pointer, and a bad fd only returns an error.
@@ -983,6 +1012,14 @@ mod tests {
             Stage::Da1(t) => t,
             s => panic!("{s:?}"),
         }
+    }
+
+    #[test]
+    fn a_cell_comes_from_the_pixel_size_or_says_why_not() {
+        assert_eq!(cell_px_in(Size { cols: 160, rows: 45, xpix: 2728, ypix: 1674 }, "/dev/x"), Ok((17, 37)));
+        assert!(cell_px_in(Size { cols: 160, rows: 45, xpix: 0, ypix: 0 }, "/dev/x").unwrap_err().contains("cell_size"));
+        assert!(cell_px_in(Size { cols: 0, rows: 0, xpix: 0, ypix: 0 }, "/dev/x").is_err());
+        assert!(cell_px_of(u32::MAX).is_err());
     }
 
     #[test]
