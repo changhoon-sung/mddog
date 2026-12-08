@@ -224,7 +224,7 @@ pub struct Place {
     pub height: u32,
     pub cols: u32,
     pub rows: u32,
-    pub z: u32,
+    pub z: i32,
 }
 
 pub fn place(out: &mut String, p: &Place) {
@@ -249,10 +249,10 @@ pub fn gone(apc: &str) -> Option<u32> {
 /// The id that ends a check. No image has it, so the terminal answers ENOENT once it has read the whole check.
 pub const END_CHECK: u32 = u32::MAX;
 
-/// Asks whether the terminal still holds image `id`: places it in one cell as placement 2, then removes that.
-/// Only a missing image answers, with ENOENT.
-pub fn check(out: &mut String, id: u32) {
-    let _ = write!(out, "\x1b[1;1H\x1b_Ga=p,i={id},p=2,c=1,r=1,C=1,q=1\x1b\\\x1b_Ga=d,d=i,i={id},p=2,q=2\x1b\\");
+/// Asks whether the terminal still holds image `id`: places it in one cell as placement 2 at `(row, col)` from 0,
+/// then removes that. Only a missing image answers, with ENOENT.
+pub fn check(out: &mut String, id: u32, (row, col): (u32, u32)) {
+    let _ = write!(out, "\x1b[{};{}H\x1b_Ga=p,i={id},p=2,c=1,r=1,C=1,q=1\x1b\\\x1b_Ga=d,d=i,i={id},p=2,q=2\x1b\\", row + 1, col + 1);
 }
 
 pub fn unplace(out: &mut String, id: u32) {
@@ -336,8 +336,11 @@ mod tests {
     #[test]
     fn a_check_places_the_image_in_one_cell_and_removes_it() {
         let mut s = String::new();
-        check(&mut s, 7);
+        check(&mut s, 7, (0, 0));
         assert_eq!(s, "\x1b[1;1H\x1b_Ga=p,i=7,p=2,c=1,r=1,C=1,q=1\x1b\\\x1b_Ga=d,d=i,i=7,p=2,q=2\x1b\\");
+        let mut s = String::new();
+        check(&mut s, 7, (4, 30));
+        assert!(s.starts_with("\x1b[5;31H"), "{s:?}");
     }
 
     #[test]
