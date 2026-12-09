@@ -4,6 +4,9 @@ upstream: https://github.com/qu8n/mddog
 tag_pattern: "v*"
 prerelease: false
 build_write_paths: ["~/.cargo"]
+release_assets:
+  - target/rebasync-release/mdd-macos-arm64.tar.gz
+  - target/rebasync-release/mdd-macos-arm64.tar.gz.sha256
 ---
 
 ## Patches
@@ -28,8 +31,16 @@ cargo build --release --locked
 ```
 
 ## Install
-Nothing is installed on this machine. Run no commands.
+Nothing is installed on this machine. Package the built program for the release, in the form
+upstream's own releases use:
+
+```sh
+mkdir -p target/rebasync-release
+tar czf target/rebasync-release/mdd-macos-arm64.tar.gz -C target/release mdd
+cd target/rebasync-release && shasum -a 256 mdd-macos-arm64.tar.gz > mdd-macos-arm64.tar.gz.sha256
+```
 
 `mdd` is used only from Neovim. After a new generation is finalized the tool pushes
-`rebasync/latest` to the fork, and lazy.nvim builds `mdd` inside the plugin's own directory on
-the next `:Lazy update`. A standalone `mdd` on `PATH` is neither installed nor replaced.
+`rebasync/latest` to the fork and uploads the two files above to a release tagged at the
+generation's commit. The plugin downloads the `mdd` of its own commit from there into its own
+directory. A standalone `mdd` on `PATH` is neither installed nor replaced.
