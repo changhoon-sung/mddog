@@ -3,7 +3,6 @@ rebasync: 1
 upstream: https://github.com/qu8n/mddog
 tag_pattern: "v*"
 prerelease: false
-verify: "$HOME/.local/bin/mdd --version"
 build_write_paths: ["~/.cargo"]
 ---
 
@@ -22,12 +21,15 @@ A Markdown preview inside Neovim. The five commits make up one feature.
 - `docs: document the Neovim plugin`: installation and usage docs for the plugin. No code change.
 
 ## Build
+The build is a check: the restacked patches must compile before the branch is pushed.
+
 ```sh
 cargo build --release --locked
 ```
 
 ## Install
-```sh
-mkdir -p ~/.local/bin
-install -m 755 target/release/mdd ~/.local/bin/mdd
-```
+Nothing is installed on this machine. Run no commands.
+
+`mdd` is used only from Neovim. After a new generation is finalized the tool pushes
+`rebasync/latest` to the fork, and lazy.nvim builds `mdd` inside the plugin's own directory on
+the next `:Lazy update`. A standalone `mdd` on `PATH` is neither installed nor replaced.
