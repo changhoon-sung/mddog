@@ -515,6 +515,9 @@ function M.toggle()
     -- The source's window closes; the buffer stays loaded with its undo history and unsaved changes.
     vim.bo[p.src].bufhidden = ''
     p.srcwin = nil
+    -- Closed as the current window, as a user would close it: BufWinLeave autocommands such as `mkview` act on
+    -- the current window, and from the page that is a buffer with no file.
+    vim.api.nvim_set_current_win(w)
     vim.api.nvim_win_close(w, false)
     vim.api.nvim_set_current_win(p.win)
   elseif vim.api.nvim_win_is_valid(p.win) then
