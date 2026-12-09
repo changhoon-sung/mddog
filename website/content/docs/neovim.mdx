@@ -8,7 +8,7 @@ The mddog plugin for [Neovim](https://neovim.io) shows the Markdown buffer you e
 ## Requirements
 
 - Neovim 0.12 or later
-- mddog, [installed](/docs#install) so that `mdd` is on your `PATH`
+- `curl`, `tar` and `git`, which the plugin uses to download its own `mdd`
 - A terminal mddog [supports](/docs/compatibility), the same as for `mdd`
 
 ## Install
@@ -30,7 +30,9 @@ vim.pack.add({ 'https://github.com/qu8n/mddog' })
 require('mddog').setup({})
 ```
 
-Keep the plugin and `mdd` at the same version: update both together.
+The plugin runs its own copy of `mdd`, kept in the plugin's directory. It downloads the copy released at the plugin's commit: with lazy.nvim when the plugin is installed or updated, otherwise when the first page opens. The two always match, and an `mdd` on your `PATH` is neither used nor replaced.
+
+Install a released version of the plugin. A commit with no release has no `mdd` to download; the plugin says so and opens no page. `:Mddog install` downloads again.
 
 ## Usage
 
@@ -52,8 +54,11 @@ These are the defaults:
 
 ```lua
 require('mddog').setup({
-  -- The mdd program.
-  cmd = 'mdd',
+  -- The mdd program. Nil runs the copy the plugin downloads into its own directory.
+  cmd = nil,
+  -- Where to download that copy from, as <release_url>/<tag>/mdd-<os>-<arch>.tar.gz. Nil is the
+  -- releases of the GitHub repository the plugin was installed from.
+  release_url = nil,
   -- Open a page for each Markdown buffer that is opened.
   auto = true,
   -- The key that switches between the page beside the source and the page alone. Empty for none.

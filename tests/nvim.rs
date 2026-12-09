@@ -405,6 +405,60 @@ fn the_toggle_from_the_page_closes_the_source_as_the_current_window() {
     nv.wait_lua("the source back", "return #vim.api.nvim_list_wins() == 2 and vim.bo.filetype == 'markdown'");
 }
 
+/// Runs a command in `dir` and returns its output. Panics if it fails.
+fn sh(dir: &Path, script: &str) -> String {
+    // The user's git settings (signing, hooks) stay out of it.
+    let out = Command::new("sh").arg("-c").arg(script).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+    assert!(out.status.success(), "`{script}`: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn the_plugin_downloads_the_mdd_released_at_its_own_commit() {
+    if !nvim_ok() {
+        return;
+    }
+    let mut nv = Nvim::start("install", 120, 30, "");
+    let home = nv._home.0.clone();
+    // A checkout of the plugin at a tagged commit, and the release of that tag as a directory.
+    let plugin = home.join("plugin");
+    std::fs::create_dir_all(&plugin).unwrap();
+    sh(&plugin, "git init -q && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m release && git tag v9.9.9");
+    let name = sh(&home, "case $(uname -s) in Darwin) os=macos ;; *) os=linux ;; esac; case $(uname -m) in arm64|aarch64) arch=arm64 ;; *) arch=x86_64 ;; esac; echo mdd-$os-$arch.tar.gz");
+    let rel = home.join("rel/v9.9.9");
+    std::fs::create_dir_all(&rel).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_mdd"), rel.join("mdd")).unwrap();
+    sh(&rel, &format!("tar czf {name} mdd && rm mdd && (shasum -a 256 {name} 2>/dev/null || sha256sum {name}) > {name}.sha256"));
+    let opts = format!("{{ root = '{}', release_url = 'file://{}' }}", plugin.display(), home.join("rel").display());
+    let call = |nv: &mut Nvim, f: &str| {
+        let v = nv.lua(&format!("local p, w = require('mddog.install').{f}({opts}) return {{ p or false, w or false }}"));
+        let a = v.as_array().unwrap();
+        (a[0].as_str().map(str::to_string), a[1].as_str().map(str::to_string))
+    };
+
+    let (path, tag) = call(&mut nv, "install");
+    let path = path.unwrap_or_else(|| panic!("{tag:?}"));
+    assert_eq!(path, format!("{}/bin/mdd", plugin.display()));
+    assert_eq!(tag.as_deref(), Some("v9.9.9"));
+    assert!(sh(&plugin, "bin/mdd --version").starts_with("mdd "));
+    // Nothing is left in the checkout for git to see, and nothing is downloaded twice.
+    std::fs::write(plugin.join(".gitignore"), "/bin/\n").unwrap();
+    std::fs::remove_dir_all(home.join("rel")).unwrap();
+    assert_eq!(call(&mut nv, "ready").0.as_deref(), Some(path.as_str()));
+
+    // A corrupted download is refused.
+    std::fs::create_dir_all(&rel).unwrap();
+    std::fs::write(rel.join(&name), "not a tarball").unwrap();
+    std::fs::write(rel.join(format!("{name}.sha256")), "0000  x\n").unwrap();
+    let (none, why) = call(&mut nv, "install");
+    assert!(none.is_none() && why.as_deref().unwrap().contains("checksum mismatch"), "{why:?}");
+
+    // The plugin moved to a commit with no release: the old mdd is not the one for it.
+    sh(&plugin, "git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m next");
+    let (none, why) = call(&mut nv, "ready");
+    assert!(none.is_none() && why.as_deref().unwrap().contains("no release is tagged"), "{why:?}");
+}
+
 #[test]
 fn search_in_the_preview_finds_and_scrolls_to_a_match() {
     if !nvim_ok() {

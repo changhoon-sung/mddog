@@ -5,8 +5,11 @@
 local M = {}
 
 M.config = {
-  -- The mdd program.
-  cmd = 'mdd',
+  -- The mdd program. Nil runs the copy the plugin downloads into its own directory, the release of its own commit.
+  cmd = nil,
+  -- Where to download that copy from, as `<release_url>/<tag>/mdd-<os>-<arch>.tar.gz`. Nil is the releases of the
+  -- GitHub repository the plugin was installed from.
+  release_url = nil,
   -- Open a preview for each Markdown buffer that is opened.
   auto = true,
   -- The key that switches between the preview beside the source and the preview alone. Empty for none.
@@ -289,11 +292,43 @@ end
 
 -- Opens a preview of buffer `src` beside window `srcwin`, keeping the cursor in the source. In a window that
 -- already has a preview, that preview shows `src` instead.
+-- The mdd to run: `cmd` if set, else the plugin's own copy, downloaded on first use. Why there is none is said once.
+local own, missing
+local function program()
+  if M.config.cmd then
+    return M.config.cmd
+  end
+  if not own and not missing then
+    local why
+    own, why = require('mddog.install').ready({ release_url = M.config.release_url })
+    if not own then
+      missing = why
+      vim.notify('mddog: ' .. why .. ' (:Mddog install tries again; cmd in setup runs another mdd)', vim.log.levels.ERROR)
+    end
+  end
+  return own
+end
+
+-- Downloads the plugin's mdd again and says how it went.
+function M.install()
+  local path, tag = require('mddog.install').install({ release_url = M.config.release_url })
+  own, missing = path, nil
+  if path then
+    vim.notify('mddog: installed mdd ' .. tag)
+  else
+    vim.notify('mddog: ' .. tag, vim.log.levels.ERROR)
+  end
+end
+
 function M.open(src, srcwin)
   src = (src == nil or src == 0) and vim.api.nvim_get_current_buf() or src
   srcwin = srcwin or vim.api.nvim_get_current_win()
   -- A buffer in a page's window is on its way to the source's window, whose page takes it.
   if by_source(src) or by_win(srcwin) then
+    return
+  end
+  local cmd = program()
+  if not cmd then
     return
   end
   local q = by_srcwin(srcwin)
@@ -329,7 +364,7 @@ function M.open(src, srcwin)
   p.had = style_window(p.win)
   vim.api.nvim_set_current_win(srcwin)
   p.geom = geometry(p.win)
-  local ok, chan = pcall(vim.fn.jobstart, { M.config.cmd, '--nvim' }, {
+  local ok, chan = pcall(vim.fn.jobstart, { cmd, '--nvim' }, {
     rpc = true,
     on_stderr = function(_, data)
       local msg = vim.trim(table.concat(data or {}, '\n'))
@@ -351,7 +386,7 @@ function M.open(src, srcwin)
   })
   if not ok or chan <= 0 then
     local why = not ok and tostring(chan) or chan == -1 and 'not executable' or 'invalid arguments'
-    vim.notify('mddog: can\'t run ' .. M.config.cmd .. ': ' .. why .. ' (set cmd in require("mddog").setup)', vim.log.levels.ERROR)
+    vim.notify('mddog: can\'t run ' .. cmd .. ': ' .. why .. ' (set cmd in require("mddog").setup)', vim.log.levels.ERROR)
     close(p)
     return
   end

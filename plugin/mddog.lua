@@ -1,4 +1,4 @@
--- mddog: the Markdown viewer in a Neovim window. Needs Neovim 0.12 and mdd.
+-- mddog: the Markdown viewer in a Neovim window. Needs Neovim 0.12. It downloads its own mdd.
 if vim.g.loaded_mddog or vim.fn.has('nvim-0.12') == 0 then
   return
 end
@@ -15,13 +15,15 @@ vim.api.nvim_create_user_command('Mddog', function(o)
     m.close()
   elseif what == 'toggle' then
     m.toggle()
+  elseif what == 'install' then
+    m.install()
   else
-    vim.notify('Mddog: open, close or toggle', vim.log.levels.ERROR)
+    vim.notify('Mddog: open, close, toggle or install', vim.log.levels.ERROR)
   end
 end, {
   nargs = '?',
   complete = function()
-    return { 'open', 'close', 'toggle' }
+    return { 'open', 'close', 'toggle', 'install' }
   end,
   desc = 'mddog preview: open, close, or toggle beside/alone',
 })
