@@ -389,6 +389,23 @@ fn the_toggle_shows_the_page_alone_then_beside_its_source_again() {
 }
 
 #[test]
+fn the_toggle_from_the_page_closes_the_source_as_the_current_window() {
+    if !nvim_ok() {
+        return;
+    }
+    let mut nv = Nvim::start("toggle-page", 120, 30, "");
+    let file = doc(&nv._home.0, "a.md", 20);
+    nv.open(&file);
+    // A common way to remember folds: `mkview` saves the current window's view, and the page has no file name.
+    nv.lua("vim.api.nvim_create_autocmd('BufWinLeave', { callback = function(ev) if vim.bo[ev.buf].buftype == '' then vim.cmd.mkview() end end })");
+    nv.lua("for _, w in ipairs(vim.api.nvim_list_wins()) do if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == 'mddog' then vim.api.nvim_set_current_win(w) end end");
+    nv.lua("require('mddog').toggle()");
+    nv.wait_lua("the page alone", "return #vim.api.nvim_list_wins() == 1 and vim.bo.filetype == 'mddog'");
+    nv.lua("require('mddog').toggle()");
+    nv.wait_lua("the source back", "return #vim.api.nvim_list_wins() == 2 and vim.bo.filetype == 'markdown'");
+}
+
+#[test]
 fn search_in_the_preview_finds_and_scrolls_to_a_match() {
     if !nvim_ok() {
         return;
