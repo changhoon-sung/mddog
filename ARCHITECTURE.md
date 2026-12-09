@@ -153,7 +153,7 @@ Keys pressed in the preview are buffer mappings, except where Neovim's own win: 
 
 **Architecture invariant:** the plugin holds no viewer state. Each preview's state lives in its `mdd --nvim`. The plugin keeps only what routes Neovim's input (whether the prompt is open, and which preview a drag started in) and what ends a preview: its id block, and one timer that stops an `mdd` that hasn't quit 2 s after `stop`. The only bytes it writes to the terminal itself are the block's free.
 
-**API boundary:** the notifications the plugin sends (`start`, `term`, `resize`, `text`, `key`, `typed`, `source`, `retarget`, `hide`, `redrawn`, `stop`) and the calls the host makes to `require('mddog')._rust` (`ids` first, then `keys`, `draw`, and the rest). The plugin and `mdd` ship together in this repo.
+**API boundary:** the notifications the plugin sends (`start`, `term`, `resize`, `text`, `key`, `typed`, `source`, `retarget`, `hide`, `redrawn`, `stop`) and the calls the host makes to `require('mddog')._rust` (`ids` first, then `keys`, `draw`, and the rest). The plugin and `mdd` ship together in this repo, and the plugin runs the `mdd` of its own commit: `lua/mddog/install.lua` downloads it from the release whose tag points at the plugin's checkout into the plugin's `bin/`, and `build.lua` runs that for lazy.nvim. An `mdd` on `PATH` is not used unless `cmd` names it.
 
 ### `src/lib.rs`
 

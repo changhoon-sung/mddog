@@ -1,4 +1,6 @@
 /target
+# The mdd the Neovim plugin downloads for itself
+/bin/
 reference/node_modules
 reference/scratch/
 .DS_Store
