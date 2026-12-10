@@ -101,6 +101,8 @@ pub struct Cache {
     placed: Vec<u32>,
     doomed: Vec<u32>,
     next_id: u32,
+    /// Set by `keep_ids`: the block every id comes from.
+    ids: Option<std::ops::RangeInclusive<u32>>,
     seq: u64,
     cell_h: u32,
     total: u32,
@@ -127,6 +129,7 @@ impl Cache {
             placed: vec![],
             doomed: vec![],
             next_id: first_id,
+            ids: None,
             seq: 0,
             cell_h: 1,
             total: 0,
@@ -265,6 +268,13 @@ impl Cache {
         todo
     }
 
+    /// Takes every id from `ids`, starting again at its first after its last. `free_all` then frees the whole block,
+    /// with any image the cache no longer counts.
+    pub fn keep_ids(&mut self, ids: std::ops::RangeInclusive<u32>) {
+        self.next_id = *ids.start();
+        self.ids = Some(ids);
+    }
+
     pub fn free_stale(&mut self, frees: &mut String) {
         for t in &mut self.tiles {
             for s in t.stale.drain(..) {
@@ -307,6 +317,9 @@ impl Cache {
         }
         for id in self.doomed.drain(..) {
             kitty::free(out, id);
+        }
+        if let Some(ids) = &self.ids {
+            kitty::free_range(out, ids);
         }
         self.placed.clear();
         self.pieces.clear();
@@ -382,9 +395,10 @@ impl Cache {
         let need = bmp.rgba.len();
         self.evict_for(need, b.keep, b.scroll_px, &mut b.cmds);
         let id = self.next_id;
-        self.next_id = match self.next_id.wrapping_add(1) {
-            0 | kitty::END_CHECK => 1,
-            n => n,
+        self.next_id = match (&self.ids, self.next_id.wrapping_add(1)) {
+            (Some(ids), n) if !ids.contains(&n) => *ids.start(),
+            (_, 0 | kitty::END_CHECK) => 1,
+            (_, n) => n,
         };
         self.seq += 1;
         if let Some(dir) = &self.dump
@@ -545,6 +559,23 @@ mod tests {
         let cmds = upload(&mut c, 3, &[3], 300);
         assert!(cmds.contains("i=1,"));
         assert_eq!((c.is_resident(0), c.is_resident(1), c.is_resident(3), c.resident()), (false, true, true, 840));
+    }
+
+    #[test]
+    fn ids_stay_in_their_block_and_free_all_frees_it_whole() {
+        let mut c = cache(false);
+        c.keep_ids(5..=6);
+        let mut sent = vec![];
+        for i in [0, 1, 3] {
+            let mut b = Batch { keep: &[i], scroll_px: 300, snap: &mut snap, bytes: Vec::new(), cmds: String::new() };
+            assert!(c.upload(i, &mut b));
+            let bytes = String::from_utf8_lossy(&b.bytes).into_owned();
+            sent.push([5, 6, 7].into_iter().find(|id| bytes.contains(&format!("i={id},"))));
+        }
+        assert_eq!(sent, [Some(5), Some(6), Some(5)]);
+        let mut out = String::new();
+        c.free_all(&mut out);
+        assert!(out.ends_with("\x1b_Ga=d,d=R,x=5,y=6,q=2\x1b\\"), "{out:?}");
     }
 
     #[test]

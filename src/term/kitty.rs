@@ -2,6 +2,7 @@ use std::ffi::{CStr, CString};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write as _;
+use std::ops::RangeInclusive;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;
 
@@ -274,6 +275,18 @@ pub fn free(out: &mut String, id: u32) {
     let _ = write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\");
 }
 
+/// Frees every image with an id in `ids`, whether or not its sender still knows it sent it.
+pub fn free_range(out: &mut String, ids: &RangeInclusive<u32>) {
+    let _ = write!(out, "\x1b_Ga=d,d=R,x={},y={},q=2\x1b\\", ids.start(), ids.end());
+}
+
+/// Ids for images of process `pid` alone: one block of 2^20, above the first million that the standalone viewer
+/// starts in, and short of `END_CHECK`. Whoever knows the block can take every image of the process off the screen.
+pub fn id_block(pid: u32) -> RangeInclusive<u32> {
+    let first = (pid % 4094 + 1) << 20;
+    first..=first + ((1 << 20) - 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +379,18 @@ mod tests {
         let mut s = String::new();
         unplace(&mut s, 7);
         assert_eq!(s, "\x1b_Ga=d,d=i,i=7,p=1,q=2\x1b\\");
+    }
+
+    #[test]
+    fn id_blocks_stay_apart_and_inside_the_ids() {
+        let a = id_block(0);
+        let b = id_block(4093);
+        assert_eq!((*a.start(), *a.end()), (1 << 20, (2 << 20) - 1));
+        assert!(*b.end() < END_CHECK && id_block(4094) == a);
+        assert!(!id_block(7).contains(id_block(8).start()));
+        let mut s = String::new();
+        free_range(&mut s, &a);
+        assert_eq!(s, "\x1b_Ga=d,d=R,x=1048576,y=2097151,q=2\x1b\\");
     }
 
     #[test]
