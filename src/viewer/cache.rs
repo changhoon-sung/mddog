@@ -73,6 +73,10 @@ pub struct Cache {
     checking: bool,
     bands: bool,
     medium: Medium,
+    /// Where the page's first cell is on screen, as (row, column) from 0. Placements count from it.
+    origin: (u32, u32),
+    /// The z-index of tiles. Bands go one above.
+    z: i32,
     /// `MDDOG_DUMP_TILES`: a folder each sent tile is also written to, as PNG.
     dump: Option<std::path::PathBuf>,
 }
@@ -92,8 +96,20 @@ impl Cache {
             checking: false,
             bands,
             medium,
+            origin: (0, 0),
+            z: 0,
             dump: std::env::var_os("MDDOG_DUMP_TILES").map(Into::into),
         }
+    }
+
+    /// Places the page at `(row, col)` from 0 on screen, from the next `place` on.
+    pub fn set_origin(&mut self, origin: (u32, u32)) {
+        self.origin = origin;
+    }
+
+    /// Draws tiles at z-index `z`, and bands at `z + 1`. A negative `z` puts them under text.
+    pub fn set_z(&mut self, z: i32) {
+        self.z = z;
     }
 
     pub fn bands(&self) -> bool {
@@ -258,10 +274,10 @@ impl Cache {
         self.checking = true;
         for t in self.tiles.iter().filter(|t| t.resident) {
             for id in std::iter::once(t.id).chain(t.bands.iter().map(|b| b.id)) {
-                kitty::check(out, id);
+                kitty::check(out, id, self.origin);
             }
         }
-        kitty::check(out, kitty::END_CHECK);
+        kitty::check(out, kitty::END_CHECK, self.origin);
         true
     }
 
@@ -335,14 +351,15 @@ impl Cache {
             if !t.resident {
                 continue;
             }
-            let tile = (t.id, t.top, rows(v, t.top, t.top + t.height, false), 0);
-            let bands = t.bands.iter().map(|b| (b.id, b.src, rows(v, b.top, b.top + b.height, true), 1));
+            let tile = (t.id, t.top, rows(v, t.top, t.top + t.height, false), self.z);
+            let bands = t.bands.iter().map(|b| (b.id, b.src, rows(v, b.top, b.top + b.height, true), self.z + 1));
             for (id, src, (r0, r1), z) in std::iter::once(tile).chain(bands) {
                 if r1 <= r0 {
                     continue;
                 }
                 let y = v.scroll_px + r0 * v.cell_h - src;
-                kitty::place(out, &Place { id, row: r0, col: u32::from(v.col), y, width: v.width, height: (r1 - r0) * v.cell_h, cols: u32::from(v.cols), rows: r1 - r0, z });
+                let (row, col) = (self.origin.0 + r0, self.origin.1 + u32::from(v.col));
+                kitty::place(out, &Place { id, row, col, y, width: v.width, height: (r1 - r0) * v.cell_h, cols: u32::from(v.cols), rows: r1 - r0, z });
                 placed.push(id);
             }
         }
@@ -505,6 +522,26 @@ mod tests {
         out.clear();
         c.place(&c.visible(&view(200)), &view(200), &mut out);
         assert!(c.placed().is_empty() && out.contains("d=i,i=1,p=1,"));
+    }
+
+    #[test]
+    fn an_origin_and_a_z_base_move_every_placement() {
+        let drawn = |origin: Option<((u32, u32), i32)>| {
+            let mut c = cache(true);
+            if let Some((o, z)) = origin {
+                c.set_origin(o);
+                c.set_z(z);
+            }
+            upload(&mut c, 0, &[], 0);
+            let mut out = String::new();
+            c.place(&c.visible(&view(0)), &view(0), &mut out);
+            out
+        };
+        let (home, moved) = (drawn(None), drawn(Some(((4, 30), -2))));
+        assert_eq!(drawn(Some(((0, 0), 0))), home);
+        assert!(home.starts_with("\x1b[1;1H") && !home.contains("z="));
+        assert!(moved.starts_with("\x1b[5;31H") && moved.contains(",z=-2,"));
+        assert_eq!(placements(&moved).iter().map(|p| p.0).collect::<Vec<_>>(), placements(&home).iter().map(|p| p.0 + 4).collect::<Vec<_>>());
     }
 
     /// Each placement as (row, id, source y, source height, rows).
