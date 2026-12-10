@@ -36,6 +36,7 @@ pub enum Cmd {
     ToggleWrap,
     ToggleGutter,
     ThemePicker,
+    Reload,
     Help,
     Quit,
 }
@@ -67,6 +68,7 @@ const ALL: &[(Cmd, &str, &[&str])] = &[
     (Cmd::ToggleWrap, "toggle_wrap", &["w"]),
     (Cmd::ToggleGutter, "toggle_gutter", &["L"]),
     (Cmd::ThemePicker, "theme_picker", &["T"]),
+    (Cmd::Reload, "reload", &["r"]),
     (Cmd::Help, "help", &["?"]),
     (Cmd::Quit, "quit", &["q"]),
 ];
@@ -364,6 +366,7 @@ pub const SECTIONS: &[Section] = &[
             cmd(Cmd::ToggleWrap, &[], "Wrap long code lines"),
             cmd(Cmd::ToggleGutter, &[], "Show or hide source line numbers"),
             cmd(Cmd::ThemePicker, &[], "Theme picker"),
+            cmd(Cmd::Reload, &[], "Reload the config and theme files"),
             cmd(Cmd::Help, &[], "Show or hide this list"),
             row(&["Ctrl-z"], "Pause from anywhere, fg to resume"),
             cmd(Cmd::Quit, &["Ctrl-c"], "Quit"),

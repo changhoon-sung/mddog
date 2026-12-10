@@ -412,6 +412,13 @@ impl Picker {
         }
     }
 
+    pub fn configure(&mut self, old: &ListPreview, new: &ListPreview) {
+        self.pv = *new;
+        if old.show_by_default != new.show_by_default {
+            self.hidden = !new.show_by_default;
+        }
+    }
+
     pub fn split(&self, cols: u16, rows: u16) -> Split {
         split(&self.pv, self.hidden, cols, rows)
     }
@@ -1047,6 +1054,20 @@ mod tests {
         p.pv.position = Position::Left;
         p.handle(Key::Mouse(Click::Press, 100, 5), 150, 40);
         assert_eq!(p.handle(Key::Mouse(Click::Release, 100, 5), 150, 40), Pick::Open(PathBuf::from("/r/b.md")));
+    }
+
+    #[test]
+    fn a_reload_takes_the_new_preview_and_keeps_ctrl_t_unless_the_default_changed() {
+        let mut p = picker(vec![item("a.md", "A", 60)]);
+        let shown = ListPreview { show_by_default: true, ..ListPreview::default() };
+        let left = ListPreview { position: Position::Left, ..shown };
+        p.hidden = true;
+        p.configure(&shown, &left);
+        assert_eq!((p.pv.position, p.hidden), (Position::Left, true));
+        p.configure(&left, &ListPreview { show_by_default: false, ..left });
+        assert!(p.hidden);
+        p.configure(&ListPreview { show_by_default: false, ..left }, &left);
+        assert!(!p.hidden);
     }
 
     #[test]

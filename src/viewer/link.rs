@@ -118,12 +118,19 @@ fn on_path(name: &str, path: &std::ffi::OsStr) -> bool {
 
 /// Whether web and mail links are left to the terminal, through OSC 8, by `open_links`.
 pub fn by_terminal() -> bool {
-    static TERMINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TERMINAL.get_or_init(|| {
-        let c = crate::config::get();
-        let display = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
-        terminal_opens(c.open_links, c.open_command != crate::config::default_open_command(), over_ssh(), display && cfg!(target_os = "linux"))
-    })
+    static TERMINAL: std::sync::Mutex<Option<(usize, bool)>> = std::sync::Mutex::new(None);
+    let c = crate::config::get();
+    let id = std::ptr::from_ref(c) as usize;
+    let mut cached = TERMINAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, terminal)) = *cached
+        && at == id
+    {
+        return terminal;
+    }
+    let display = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    let terminal = terminal_opens(c.open_links, c.open_command != crate::config::default_open_command(), over_ssh(), display && cfg!(target_os = "linux"));
+    *cached = Some((id, terminal));
+    terminal
 }
 
 /// Whether the terminal opens links. `"auto"` leaves them to it only over SSH, where the default opener would run

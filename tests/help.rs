@@ -766,6 +766,142 @@ fn a_theme_preview_paints_the_cells_in_the_new_background() {
     assert!(find(&sent, clear.as_bytes()).is_some(), "the cells kept the old theme's background");
 }
 
+fn reload_with(name: &str, reload: impl FnOnce(&Viewer), new_css: &str) -> (Vec<u8>, String) {
+    let dir = scratch(name);
+    std::fs::write(dir.join("mddog/config.toml"), "theme = \"mine.css\"\n").unwrap();
+    let css = dir.join("mddog/mine.css");
+    std::fs::write(&css, ":root{color-scheme:dark;--mddog-bg:#101010}").unwrap();
+    let env = [("MDDOG_SCALE", "2"), ("XDG_CONFIG_HOME", dir.to_str().unwrap())];
+    let v = open(GFM, 100, &env);
+    wait_for(&v.out, 0, b"a=p,");
+    let before = quiet(&v.out);
+    let tmp = dir.join("mddog/mine.css.tmp");
+    std::fs::write(&tmp, new_css).unwrap();
+    std::fs::rename(&tmp, &css).unwrap();
+    let new = mddog::theme::file(&css).map(|t| format!("{}\x1b[H\x1b[J", t.palette.reset())).unwrap_or_default();
+    reload(&v);
+    let after = quiet(&v.out);
+    let sent = v.out.lock().unwrap()[before..after].to_vec();
+    let Viewer { mut child, mut tty, .. } = v;
+    let _ = tty.write_all(b"q");
+    let _ = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    (sent, new)
+}
+
+#[test]
+fn r_reloads_a_changed_theme_file() {
+    let (sent, new) = reload_with("reload-key", |v| (&v.tty).write_all(b"r").unwrap(), ":root{color-scheme:dark;--mddog-bg:#202a44}");
+    assert!(find(&sent, new.as_bytes()).is_some(), "r kept the old theme");
+    assert!(find(&sent, b"Reloaded the config").is_some(), "r said nothing");
+}
+
+#[test]
+fn sigusr1_reloads_a_changed_theme_file() {
+    let (sent, new) = reload_with("reload-signal", |v| signal(v.child.id() as i32, libc::SIGUSR1), ":root{color-scheme:dark;--mddog-bg:#202a44}");
+    assert!(find(&sent, new.as_bytes()).is_some(), "SIGUSR1 kept the old theme");
+}
+
+#[test]
+fn a_bad_theme_file_keeps_the_old_theme_and_says_why() {
+    let (sent, _) = reload_with("reload-bad", |v| (&v.tty).write_all(b"r").unwrap(), ":root{color-scheme:dark;--mddog-bg:blue}");
+    assert!(find(&sent, b"Kept the old config").is_some(), "a bad theme file said nothing");
+    assert!(find(&sent, b"\x1b[H\x1b[J").is_none(), "a bad theme file redrew the page");
+}
+
+#[test]
+fn a_reload_lists_the_files_the_new_extensions_name() {
+    let dir = scratch("reload-list");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("alpha.md"), "# Alpha title\n").unwrap();
+    std::fs::write(dir.join("beta.txt"), "# Beta title\n").unwrap();
+    let cfg = no_preview(&dir);
+    let Viewer { mut child, mut tty, out } = start(&[], Some(&dir), 80, &[("XDG_CONFIG_HOME", cfg.to_str().unwrap())], false);
+    let listed = wait_for(&out, 0, b"Alpha title");
+    std::thread::sleep(Duration::from_millis(500));
+    let before = !String::from_utf8_lossy(&out.lock().unwrap()).contains("Beta title");
+    std::fs::write(cfg.join("mddog/config.toml"), "[file_list]\nextensions = [\"md\", \"txt\"]\n[file_list.preview]\nshow_by_default = false\n").unwrap();
+    signal(child.id() as i32, libc::SIGUSR1);
+    wait_for(&out, listed, b"Beta title");
+    let _ = tty.write_all(b"\x03");
+    let _ = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(before, "beta.txt was listed before the reload");
+}
+
+#[test]
+fn a_reload_under_the_file_list_lays_the_page_out_again_when_the_list_closes() {
+    let dir = scratch("reload-under-list");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("a.md"), "# Alpha title\n\ntext\n").unwrap();
+    let cfg = no_preview(&dir);
+    let trace = dir.join("trace.log");
+    let env = [("XDG_CONFIG_HOME", cfg.to_str().unwrap()), ("MDDOG_TRACE", trace.to_str().unwrap())];
+    let Viewer { mut child, mut tty, out } = start(&["a.md"], Some(&dir), 80, &env, false);
+    wait_for(&out, 0, b"a=p,");
+    tty.write_all(b"\x10").unwrap();
+    wait_trace(&trace, "key Ctrl('p')");
+    std::fs::write(cfg.join("mddog/config.toml"), "max_width = 40\n[file_list.preview]\nshow_by_default = false\n").unwrap();
+    signal(child.id() as i32, libc::SIGUSR1);
+    quiet(&out);
+    let seen = std::fs::read_to_string(&trace).unwrap_or_default().len();
+    tty.write_all(b"\x1b").unwrap();
+    let end = Instant::now() + LIMIT;
+    let laid_out = loop {
+        let log = std::fs::read_to_string(&trace).unwrap_or_default();
+        if log[seen..].contains("laid out") {
+            break true;
+        }
+        if Instant::now() > end {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = tty.write_all(b"q");
+    let _ = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(laid_out, "the page kept its old layout after the list closed");
+}
+
+#[test]
+fn a_reload_takes_new_keys() {
+    let dir = scratch("reload-keys");
+    std::fs::write(dir.join("mddog/config.toml"), "").unwrap();
+    let Viewer { mut child, mut tty, out } = open(GFM, 80, &[("XDG_CONFIG_HOME", dir.to_str().unwrap())]);
+    wait_for(&out, 0, b"a=p,");
+    std::fs::write(dir.join("mddog/config.toml"), "[keys]\nquit = [\"x\"]\n").unwrap();
+    tty.write_all(b"r").unwrap();
+    wait_for(&out, 0, b"Reloaded the config");
+    tty.write_all(b"x").unwrap();
+    let quit = exits_within(&mut child, Duration::from_secs(5));
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(quit, Some(true), "x did not quit after the reload mapped it");
+}
+
+#[test]
+fn a_reload_hands_web_links_to_the_terminal_when_open_links_changes() {
+    let dir = scratch("reload-links");
+    std::fs::write(dir.join("mddog/config.toml"), "open_links = \"command\"\n").unwrap();
+    std::fs::write(dir.join("a.md"), "[web](https://example.com)\n").unwrap();
+    let a = dir.join("a.md");
+    let Viewer { mut child, mut tty, out } = open(a.to_str().unwrap(), 80, &[("XDG_CONFIG_HOME", dir.to_str().unwrap())]);
+    wait_for(&out, 0, b"a=p,");
+    let before = quiet(&out);
+    let early = find(&out.lock().unwrap(), b";https://example.com\x1b\\").is_none();
+    std::fs::write(dir.join("mddog/config.toml"), "open_links = \"terminal\"\n").unwrap();
+    tty.write_all(b"r").unwrap();
+    wait_for(&out, before, b";https://example.com\x1b\\");
+    tty.write_all(b"q").unwrap();
+    let _ = exits_within(&mut child, LIMIT);
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(early, "the link went to the terminal before the reload");
+}
+
 #[test]
 fn hints_work_while_help_shows() {
     let Viewer { mut child, mut tty, out } = open(GFM, 100, &[]);

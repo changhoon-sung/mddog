@@ -30,6 +30,7 @@ fn main() {
     resume::take_token();
     resume::set_program(std::env::args_os().next().as_deref());
     trace::start();
+    let _ = signal_hook::flag::register(libc::SIGUSR1, std::sync::Arc::default());
     let mut files: Vec<String> = Vec::new();
     let mut options = true;
     let mut headless: Option<u16> = None;

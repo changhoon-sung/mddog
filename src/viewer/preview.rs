@@ -34,6 +34,7 @@ pub struct Key {
     pub cell_h: u32,
     /// By address: each theme is read once per run.
     pub theme: usize,
+    pub config: usize,
 }
 
 struct Job {
@@ -147,9 +148,9 @@ fn draw(engine: &mut Option<Engine>, job: &Job) -> Option<Vec<(u32, Shm)>> {
         let e = Engine::new(css_w, job.scale, job.smooth);
         e.set_offline(true);
         e.set_still(true);
-        e.set_gutter(crate::config::get().line_numbers);
         e
     });
+    e.set_gutter(crate::config::get().line_numbers);
     e.set_display_p3(job.display_p3);
     if (e.scale.get() - job.scale).abs() > f64::EPSILON {
         e.rescale(job.scale, css_w, css_max);
@@ -453,6 +454,7 @@ pub fn key(path: &Path, mtime: SystemTime, area: Area, cell_w: u32, cell_h: u32,
         height: u32::from(area.rows) * cell_h,
         cell_h,
         theme: std::ptr::from_ref(theme) as usize,
+        config: std::ptr::from_ref(crate::config::get()) as usize,
     }
 }
 
@@ -489,7 +491,7 @@ mod tests {
     }
 
     fn key(name: &str) -> Key {
-        Key { path: PathBuf::from(name), mtime: SystemTime::UNIX_EPOCH, width: 400, max_width: u32::MAX, height: 170, cell_h: 17, theme: 0 }
+        Key { path: PathBuf::from(name), mtime: SystemTime::UNIX_EPOCH, width: 400, max_width: u32::MAX, height: 170, cell_h: 17, theme: 0, config: 0 }
     }
 
     #[test]

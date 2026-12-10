@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
 use serde::Deserialize;
 
@@ -396,14 +396,15 @@ impl ThemeSpec {
 }
 
 /// The themes in use: `dark` is set when the theme follows light or dark.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Themes {
     pub light: &'static Theme,
     pub dark: Option<&'static Theme>,
 }
 
+static FILES: Mutex<Vec<(PathBuf, &'static Theme)>> = Mutex::new(Vec::new());
+
 fn theme_file(path: &Path) -> Result<&'static Theme, String> {
-    static FILES: Mutex<Vec<(PathBuf, &'static Theme)>> = Mutex::new(Vec::new());
     let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some((_, t)) = FILES.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
         return Ok(t);
@@ -419,11 +420,31 @@ impl Default for Themes {
     }
 }
 
-static CONFIG: OnceLock<Config> = OnceLock::new();
+static CONFIG: RwLock<Option<&'static Config>> = RwLock::new(None);
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn get() -> &'static Config {
-    CONFIG.get_or_init(Config::default)
+    static DEFAULT: OnceLock<Config> = OnceLock::new();
+    CONFIG.read().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(|| DEFAULT.get_or_init(Config::default))
+}
+
+fn set(config: Config) -> &'static Config {
+    let c: &'static Config = Box::leak(Box::new(config));
+    *CONFIG.write().unwrap_or_else(PoisonError::into_inner) = Some(c);
+    c
+}
+
+pub fn reload() -> Result<&'static Config, String> {
+    let dir = DIR.get().ok_or("HOME is not set")?;
+    reread(dir).map(set)
+}
+
+fn reread(dir: &Path) -> Result<Config, String> {
+    let old = std::mem::take(&mut *FILES.lock().unwrap_or_else(PoisonError::into_inner));
+    read(dir).map_err(|e| {
+        *FILES.lock().unwrap_or_else(PoisonError::into_inner) = old;
+        e.replace(&format!("{}/", dir.display()), "")
+    })
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -440,7 +461,7 @@ pub fn load() -> Result<(), String> {
         }
         None => Config::default(),
     };
-    let _ = CONFIG.set(config);
+    set(config);
     Ok(())
 }
 
@@ -869,6 +890,30 @@ mod tests {
             assert!(e.starts_with(&format!("line 2: file_list.extensions: {why}")), "{bad}: {e}");
             assert!(!e.contains('\n'), "{e}");
         }
+    }
+
+    #[test]
+    fn reread_takes_a_changed_theme_file() {
+        let dir = std::env::temp_dir().join(format!("mddog-reread-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "theme = \"mine.css\"\n").unwrap();
+        std::fs::write(dir.join("mine.css"), ":root{color-scheme:dark;--mddog-bg:#101010}").unwrap();
+        assert_eq!(read(&dir).unwrap().themes.light.palette.bg, 0x101010);
+        std::fs::write(dir.join("mine.css"), ":root{color-scheme:dark;--mddog-bg:#202a44}").unwrap();
+        assert_eq!(reread(&dir).unwrap().themes.light.palette.bg, 0x202a44);
+        assert_eq!(read(&dir).unwrap().themes.light.palette.bg, 0x202a44);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_reread_names_files_from_the_config_folder() {
+        let dir = std::env::temp_dir().join(format!("mddog-reread-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), "theme = \"mine.css\"\n").unwrap();
+        std::fs::write(dir.join("mine.css"), ":root{color-scheme:dark;--mddog-bg:blue}").unwrap();
+        let e = reread(&dir).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(e.starts_with("config.toml: line 1: theme: mine.css: --mddog-bg: "), "{e}");
     }
 
     #[test]

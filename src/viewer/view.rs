@@ -327,6 +327,8 @@ pub struct Viewer {
     preview: Option<Preview>,
     /// The window title last sent, cleared when the terminal comes back from the editor.
     titled: String,
+    title_saved: Option<String>,
+    page_stale: bool,
     history: Vec<Visit>,
     /// Where `render_doc` puts the page instead of the top.
     restore_at: Option<Place>,
@@ -380,14 +382,18 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
             }
         })
     };
-    if let Ok(mut signals) = signal_hook::iterator::Signals::new([libc::SIGWINCH, libc::SIGTERM, libc::SIGINT, libc::SIGHUP]) {
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([libc::SIGWINCH, libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGUSR1]) {
         let tx = tx.clone();
         std::thread::spawn(move || {
             for s in signals.forever() {
                 if s == libc::SIGINT && !interrupt.swap(false, Ordering::SeqCst) {
                     continue;
                 }
-                let ev = if s == libc::SIGWINCH { Event::Resize(Instant::now()) } else { Event::Quit };
+                let ev = match s {
+                    libc::SIGWINCH => Event::Resize(Instant::now()),
+                    libc::SIGUSR1 => Event::Reload,
+                    _ => Event::Quit,
+                };
                 if tx.send(ev).is_err() {
                     break;
                 }
@@ -558,6 +564,8 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
         sent: Sent::Nothing,
         listing: picker.is_some(),
         titled: String::new(),
+        title_saved: config::get().sets_title().then(|| config::get().window_title.clone()),
+        page_stale: false,
         picker,
         preview: None,
         history: Vec::new(),
@@ -591,7 +599,10 @@ fn start(file: PathBuf, stdin: bool, list: Option<PathBuf>) -> i32 {
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        let quit = std::iter::from_fn(|| p.rx.try_recv().ok()).fold(false, |q, e| q | matches!(e, Event::Quit));
+        let (quit, reload) = std::iter::from_fn(|| p.rx.try_recv().ok()).fold((false, false), |(q, r), e| (q | matches!(e, Event::Quit), r | matches!(e, Event::Reload)));
+        if reload {
+            let _ = p.tx.send(Event::Reload);
+        }
         p.tty.read_timeout(&mut leftover, Instant::now() + Duration::from_millis(1), quits);
         if quit || quits(&leftover) {
             if !quit {
@@ -793,6 +804,7 @@ impl Viewer {
                 trace::log(format_args!("gone id={id} again={again} resident={}", self.cache.resident()));
                 again
             }
+            Event::Reload => self.reload_config(),
             Event::FileChanged if !self.opened => false,
             Event::FileChanged => {
                 trace::mark("file event");
@@ -835,7 +847,7 @@ impl Viewer {
                         self.listing = false;
                         self.report();
                         self.end_preview();
-                        if !self.theme_stale() && self.app.toc_cols(self.size.cols) == self.img_col {
+                        if !self.page_stale && !self.theme_stale() && self.app.toc_cols(self.size.cols) == self.img_col {
                             return true;
                         }
                         self.rerender_keep();
@@ -1032,6 +1044,7 @@ impl Viewer {
                 self.edit();
                 false
             }
+            Action::Reload => self.reload_config(),
             Action::StartLabels => {
                 if self.glide.take().is_some() {
                     self.show();
@@ -1570,6 +1583,56 @@ impl Viewer {
         (f64::from(self.shown_px()) / self.scale, f64::from(self.view_px()) / self.scale)
     }
 
+    fn reload_config(&mut self) -> bool {
+        let old = config::get();
+        let new = match config::reload() {
+            Ok(c) => c,
+            Err(e) => {
+                let note = format!("Kept the old config: {e}");
+                return self.note(&note);
+            }
+        };
+        let fixed = self.shown.fixed();
+        self.shown.adopt(new.themes);
+        if self.theme_pick.is_some() {
+            self.shown.show(fixed);
+        }
+        self.app.keys = new.keys.clone();
+        if old.line_numbers != new.line_numbers {
+            self.app.gutter = new.line_numbers;
+            self.engine.set_gutter(new.line_numbers);
+        }
+        if let Some(p) = self.picker.as_mut() {
+            p.configure(&old.file_list.preview, &new.file_list.preview);
+            if self.listing && old.file_list.extensions != new.file_list.extensions {
+                p.list(self.tx.clone());
+            }
+        }
+        if let Some(l) = &self.loader {
+            l.tune(self.scale, (self.cell_w, self.cell_h), self.size, self.shown);
+        }
+        if self.opened && self.listing {
+            self.page_stale = true;
+        } else if self.opened {
+            self.rerender_keep();
+        }
+        let note = new.unknown_notice().unwrap_or_else(|| "Reloaded the config".into());
+        self.note(&note)
+    }
+
+    fn note(&mut self, msg: &str) -> bool {
+        match self.picker.as_mut().filter(|_| self.listing) {
+            Some(p) => {
+                p.note = Some(msg.to_string());
+                true
+            }
+            None => {
+                self.notify(msg);
+                false
+            }
+        }
+    }
+
     fn reload_if_changed(&mut self) {
         let bytes = match read_page(&self.file, self.code) {
             Ok(bytes) => bytes,
@@ -1670,6 +1733,7 @@ impl Viewer {
 
     /// Lays out `src` in place of the page, keeping the reading position when `keep` is set.
     fn render_doc(&mut self, bytes: Vec<u8>, src: String, keep: bool) {
+        self.page_stale = false;
         let code = if keep { self.engine.code_positions() } else { Vec::new() };
         let old = std::mem::take(&mut self.src);
         let Place { view: anchor, back, src: old_src } = match self.restore_at.take() {
@@ -1887,7 +1951,7 @@ impl Viewer {
         if self.probe.sync {
             frees.push_str(term::SYNC_BEGIN);
         }
-        let title = if self.listing { config::get().sets_title().then(|| "mddog".to_string()) } else { config::get().title(&self.name) };
+        let title = window_title(self.title_saved.as_deref(), &config::get().window_title, self.listing, &self.name);
         if let Some(title) = title.filter(|t| self.titled != *t) {
             frees.push_str(&term::title(&title));
             self.titled = title;
@@ -2220,7 +2284,7 @@ impl Viewer {
             pk.free_all(&mut out);
         }
         self.tty.write(out.as_bytes());
-        self.tty.write(term::leave(config::get().sets_title()).as_bytes());
+        self.tty.write(term::leave(self.title_saved.is_some()).as_bytes());
         self.tty.flush();
         self.tty.restore();
         self.pointer = DEFAULT_POINTER;
@@ -2229,7 +2293,7 @@ impl Viewer {
 
     fn enter_screen(&mut self, read: bool) {
         let _ = self.tty.raw();
-        self.tty.write(term::enter(self.probe.pixel_mouse, config::get().sets_title()).as_bytes());
+        self.tty.write(term::enter(self.probe.pixel_mouse, self.title_saved.is_some()).as_bytes());
         self.tty.write(term::BACKGROUND_QUERY.as_bytes());
         self.tty.flush();
         self.titled.clear();
@@ -2501,7 +2565,7 @@ impl Viewer {
             pk.free_all(&mut out);
         }
         self.tty.write(out.as_bytes());
-        self.tty.write(term::leave(config::get().sets_title()).as_bytes());
+        self.tty.write(term::leave(self.title_saved.is_some()).as_bytes());
         self.tty.flush();
         self.tty.restore();
         self.watcher = None;
@@ -2565,6 +2629,11 @@ fn image_wait(late: Option<Instant>, pending: usize, now: Instant) -> (bool, Opt
     (late.is_some() || pending > 0, late.filter(|&until| pending > 0 && now <= until))
 }
 
+fn window_title(saved: Option<&str>, now: &str, listing: bool, name: &str) -> Option<String> {
+    let template = saved.map(|s| if now.is_empty() { s } else { now })?;
+    Some(if listing { "mddog".to_string() } else { template.replace("{file}", name) })
+}
+
 fn current_choice(choices: &[config::Choice], follows: bool, now: &'static Theme) -> usize {
     choices
         .iter()
@@ -2609,6 +2678,14 @@ mod tests {
         assert_eq!(page_land_y(Some(12.0), "L40", &blocks), Some(12.0));
         assert_eq!(page_land_y(None, "setup", &blocks), None);
         assert_eq!(page_land_y(None, "L0", &blocks), None);
+    }
+
+    #[test]
+    fn the_title_keeps_its_startup_setting_and_takes_a_new_template() {
+        assert_eq!(window_title(None, "{file}", false, "a.md"), None);
+        assert_eq!(window_title(Some("{file}"), "{file} - mdd", false, "a.md").as_deref(), Some("a.md - mdd"));
+        assert_eq!(window_title(Some("{file} - mdd"), "", false, "b.md").as_deref(), Some("b.md - mdd"));
+        assert_eq!(window_title(Some("{file}"), "", true, "b.md").as_deref(), Some("mddog"));
     }
 
     #[test]

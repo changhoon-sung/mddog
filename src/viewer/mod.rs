@@ -23,6 +23,7 @@ pub enum Event {
     /// When the signal came.
     Resize(std::time::Instant),
     FileChanged,
+    Reload,
     Listed,
     /// A file list preview finished drawing.
     Previewed,

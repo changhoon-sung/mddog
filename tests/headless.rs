@@ -14,8 +14,12 @@ fn png_size(path: &str) -> (u32, u32) {
 }
 
 fn term(pid: i32) {
+    signal(pid, libc::SIGTERM);
+}
+
+fn signal(pid: i32, sig: i32) {
     // SAFETY: kill takes plain integers and touches no memory.
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+    unsafe { libc::kill(pid, sig) };
 }
 
 #[test]
@@ -54,6 +58,38 @@ fn tiles_follow_the_file() {
     child.wait().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!tiles_dir.exists(), "the tiles folder outlived the process");
+}
+
+#[test]
+fn sigusr1_rerenders_with_a_changed_theme_file() {
+    let dir = std::env::temp_dir().join(format!("mddog-headless-reload-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("mddog")).unwrap();
+    std::fs::write(dir.join("mddog/config.toml"), "theme = \"mine.css\"\n").unwrap();
+    std::fs::write(dir.join("mddog/mine.css"), ":root{color-scheme:dark;--mddog-bg:#101010}").unwrap();
+    let file = dir.join("doc.md");
+    std::fs::write(&file, "# one\n\ntext\n").unwrap();
+    let mut child =
+        Command::new(env!("CARGO_BIN_EXE_mdd")).env("MDDOG_CACHE_DIR", test_cache()).env("XDG_CONFIG_HOME", &dir).args(["--headless", "40"]).arg(&file).stdout(Stdio::piped()).spawn().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || BufReader::new(stdout).lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
+    let next = || serde_json::from_str::<serde_json::Value>(&rx.recv_timeout(std::time::Duration::from_secs(20)).expect("no render within 20 s")).unwrap();
+    let first = corner(&next());
+    std::fs::write(dir.join("mddog/mine.css"), ":root{color-scheme:dark;--mddog-bg:#202a44}").unwrap();
+    signal(child.id() as i32, libc::SIGUSR1);
+    let second = corner(&next());
+    let alive = child.try_wait().unwrap().is_none();
+    term(child.id() as i32);
+    child.wait().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(alive, "SIGUSR1 ended mdd --headless");
+    assert_eq!(first, [0x10, 0x10, 0x10]);
+    assert_eq!(second, [0x20, 0x2a, 0x44], "SIGUSR1 kept the old theme");
+}
+
+fn corner(render: &serde_json::Value) -> [u8; 3] {
+    let tile = image::open(render["tiles"][0]["file"].as_str().unwrap()).unwrap().to_rgb8();
+    tile.get_pixel(0, 0).0
 }
 
 #[test]

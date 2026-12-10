@@ -50,6 +50,18 @@ pub fn run(file: PathBuf, cols: u16, webp: bool) -> i32 {
         });
     }
     let (tx, rx) = mpsc::channel();
+    let reload = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new([libc::SIGUSR1]) {
+        let (tx, reload) = (tx.clone(), reload.clone());
+        std::thread::spawn(move || {
+            for _ in signals.forever() {
+                reload.store(true, std::sync::atomic::Ordering::SeqCst);
+                if tx.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     let Some(_watcher) = watch::spawn(&file, move || {
         let _ = tx.send(());
     }) else {
@@ -69,6 +81,15 @@ pub fn run(file: PathBuf, cols: u16, webp: bool) -> i32 {
     let mut r = Renderer { engine, shown, file, dir, scale, cell_w, cell_h, cols: u32::from(cols), round: 0, stamp: None, gone: false, webp };
     let mut swept = false;
     let code = loop {
+        if reload.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            match crate::config::reload() {
+                Ok(c) => {
+                    r.shown.adopt(c.themes);
+                    r.stamp = None;
+                }
+                Err(e) => eprintln!("mdd: config: {e}"),
+            }
+        }
         if let Err(e) = r.render() {
             eprintln!("mdd: {e}");
             r.drop_rounds(|g| g > r.round);

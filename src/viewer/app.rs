@@ -175,6 +175,7 @@ pub enum Action {
     Labels,
     EndLabels,
     Follow(usize),
+    Reload,
 }
 
 #[derive(Default)]
@@ -752,6 +753,7 @@ impl App {
             Cmd::CopySource => vec![Action::Copy],
             Cmd::FilePicker => vec![Action::Browse],
             Cmd::ThemePicker => vec![Action::OpenThemes],
+            Cmd::Reload => vec![Action::Reload],
             Cmd::ToggleToc if !has_toc => vec![Action::Notice("This file has no headings".into())],
             Cmd::ToggleToc => {
                 self.toc_visible = !self.toc_visible;
@@ -2088,6 +2090,14 @@ mod tests {
         a.toc_offset = 2;
         a.toc_click(3);
         assert_eq!(a.scroll, 60);
+    }
+
+    #[test]
+    fn r_reloads_the_config() {
+        let mut a = app(100, 20);
+        assert_eq!(a.handle(Key::Char('r')), vec![Action::Reload]);
+        a.open_themes(vec!["a".into(), "b".into()], 0);
+        assert_eq!(a.handle(Key::Char('r')), vec![Action::Reload]);
     }
 
     #[test]

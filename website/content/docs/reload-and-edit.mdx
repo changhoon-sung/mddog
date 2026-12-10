@@ -5,11 +5,23 @@ description: The page reloads when the file changes, and opens in your editor wi
 
 ## Live reload
 
-While you view a file, mddog watches it. Save a change in any editor, such as VS Code or Neovim, and the page reloads to show it.
+While you view a file, mddog watches it. Save a change in any editor, such as VS Code or Neovim, and the page automatically reloads to show it.
 
 <ReloadPreview className="my-6" />
 
 Note that text piped in from standard input won't reload.
+
+## Reload the config
+
+mddog reads `config.toml` and your theme files when it starts. After you edit a config setting, press `r` to reload the current mddog without a restart.
+
+To reload every open mddog at once, for example from a script that switches your theme, run:
+
+```sh
+pkill -USR1 -x mdd
+```
+
+A reload applies every setting except turning [`window_title`](/docs/config#window_title) on or off, which takes a restart.
 
 ## Edit
 
