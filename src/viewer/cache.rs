@@ -47,9 +47,45 @@ pub struct View {
     pub scroll_px: u32,
     pub bottom: u32,
     pub cell_h: u32,
+    pub cell_w: u32,
     pub col: u16,
     pub cols: u16,
     pub width: u32,
+}
+
+/// Cells of the screen that something else covers, counted from the page's origin. Images leave them free.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hole {
+    pub row: u32,
+    pub col: u32,
+    pub rows: u32,
+    pub cols: u32,
+}
+
+/// Rows from `.0` up to `.1` and columns from `.2` up to `.3`, counted from the page's origin.
+type Cells = (u32, u32, u32, u32);
+
+/// What is left of `whole` around `holes`: above and below each hole at full width, and beside it.
+fn around(whole: Cells, holes: &[Hole]) -> Vec<Cells> {
+    let mut left = vec![whole];
+    for h in holes {
+        left = left.into_iter().flat_map(|c| minus(c, h)).collect();
+    }
+    left
+}
+
+fn minus((r0, r1, c0, c1): Cells, h: &Hole) -> Vec<Cells> {
+    let (a0, a1) = (r0.max(h.row), r1.min(h.row + h.rows));
+    let (b0, b1) = (c0.max(h.col), c1.min(h.col + h.cols));
+    if a0 >= a1 || b0 >= b1 {
+        return vec![(r0, r1, c0, c1)];
+    }
+    [(r0, a0, c0, c1), (a0, a1, c0, b0), (a0, a1, b1, c1), (a1, r1, c0, c1)].into_iter().filter(|c| c.0 < c.1 && c.2 < c.3).collect()
+}
+
+/// The placement id of an image's `k`th piece. The first is 1, as when the image is whole, and 2 is the check's.
+const fn part(k: usize) -> u32 {
+    if k == 0 { 1 } else { k as u32 + 2 }
 }
 
 pub struct Batch<'a> {
@@ -77,6 +113,9 @@ pub struct Cache {
     origin: (u32, u32),
     /// The z-index of tiles. Bands go one above.
     z: i32,
+    holes: Vec<Hole>,
+    /// The images placed in more than one piece, and in how many.
+    pieces: Vec<(u32, usize)>,
     /// `MDDOG_DUMP_TILES`: a folder each sent tile is also written to, as PNG.
     dump: Option<std::path::PathBuf>,
 }
@@ -98,6 +137,8 @@ impl Cache {
             medium,
             origin: (0, 0),
             z: 0,
+            holes: vec![],
+            pieces: vec![],
             dump: std::env::var_os("MDDOG_DUMP_TILES").map(Into::into),
         }
     }
@@ -140,6 +181,7 @@ impl Cache {
             }
         }
         self.placed.clear();
+        self.pieces.clear();
         self.tiles.clear();
         self.resident = 0;
         (self.cell_h, self.total) = (cell_h, total);
@@ -235,6 +277,14 @@ impl Cache {
         }
     }
 
+    /// Leaves `holes` free of images from the next `place` on: each image is placed in pieces around them. Returns
+    /// whether they changed.
+    pub fn set_holes(&mut self, holes: Vec<Hole>) -> bool {
+        let changed = self.holes != holes;
+        self.holes = holes;
+        changed
+    }
+
     pub fn free_all(&mut self, out: &mut String) {
         for t in &mut self.tiles {
             for id in t.release().0 {
@@ -245,6 +295,7 @@ impl Cache {
             kitty::free(out, id);
         }
         self.placed.clear();
+        self.pieces.clear();
         self.resident = 0;
     }
 
@@ -345,7 +396,7 @@ impl Cache {
     }
 
     pub fn place(&mut self, vis: &[usize], v: &View, out: &mut String) {
-        let mut placed = Vec::new();
+        let (mut placed, mut pieces, mut seen) = (Vec::new(), Vec::new(), Vec::new());
         for &i in vis {
             let t = &self.tiles[i];
             if !t.resident {
@@ -357,18 +408,44 @@ impl Cache {
                 if r1 <= r0 {
                     continue;
                 }
-                let y = v.scroll_px + r0 * v.cell_h - src;
-                let (row, col) = (self.origin.0 + r0, self.origin.1 + u32::from(v.col));
-                kitty::place(out, &Place { id, row, col, y, width: v.width, height: (r1 - r0) * v.cell_h, cols: u32::from(v.cols), rows: r1 - r0, z });
-                placed.push(id);
+                let (c0, c1) = (u32::from(v.col), u32::from(v.col) + u32::from(v.cols));
+                let parts = around((r0, r1, c0, c1), &self.holes);
+                for (k, &(r0, r1, a, b)) in parts.iter().enumerate() {
+                    let y = v.scroll_px + r0 * v.cell_h - src;
+                    // A piece as wide as the page is the page's own width, which a narrow last cell may cut short.
+                    let (x, width) = if (a, b) == (c0, c1) { (0, v.width) } else { ((a - c0) * v.cell_w, ((b - a) * v.cell_w).min(v.width.saturating_sub((a - c0) * v.cell_w))) };
+                    let (row, col) = (self.origin.0 + r0, self.origin.1 + a);
+                    kitty::place_part(out, &Place { id, row, col, y, width, height: (r1 - r0) * v.cell_h, cols: b - a, rows: r1 - r0, z }, part(k), x);
+                }
+                for k in parts.len()..self.parts_of(id) {
+                    kitty::unplace_part(out, id, part(k));
+                }
+                if !parts.is_empty() {
+                    placed.push(id);
+                }
+                if parts.len() > 1 {
+                    pieces.push((id, parts.len()));
+                }
+                seen.push(id);
             }
         }
-        for id in std::mem::take(&mut self.placed) {
-            if !placed.contains(&id) {
-                kitty::unplace(out, id);
+        for &id in &self.placed {
+            if !seen.contains(&id) {
+                for k in 0..self.parts_of(id) {
+                    kitty::unplace_part(out, id, part(k));
+                }
             }
         }
         self.placed = placed;
+        self.pieces = pieces;
+    }
+
+    /// How many pieces image `id` is on the screen in.
+    fn parts_of(&self, id: u32) -> usize {
+        if !self.placed.contains(&id) {
+            return 0;
+        }
+        self.pieces.iter().find(|p| p.0 == id).map_or(1, |p| p.1)
     }
 
     pub fn fits(&self, tiles: &[usize], width: u32) -> bool {
@@ -443,7 +520,7 @@ mod tests {
     }
 
     fn view(scroll_px: u32) -> View {
-        View { scroll_px, bottom: scroll_px + 100, cell_h: 10, col: 0, cols: 10, width: 1 }
+        View { scroll_px, bottom: scroll_px + 100, cell_h: 10, cell_w: 8, col: 0, cols: 10, width: 80 }
     }
 
     #[test]
@@ -525,6 +602,58 @@ mod tests {
     }
 
     #[test]
+    fn images_are_placed_in_pieces_around_a_hole() {
+        let mut c = cache(false);
+        upload(&mut c, 0, &[], 0);
+        let place = |c: &mut Cache| {
+            let mut out = String::new();
+            c.place(&c.visible(&view(0)), &view(0), &mut out);
+            out
+        };
+        let whole = place(&mut c);
+        assert_eq!(whole, "\x1b[1;1H\x1b_Ga=p,i=1,p=1,x=0,y=0,w=80,h=100,c=10,r=10,C=1,q=1\x1b\\");
+        // No holes is not a change, and writes the same bytes.
+        assert!(!c.set_holes(vec![]));
+        assert_eq!(place(&mut c), whole);
+        // Rows 2 and 3, columns 3 to 6: a piece above, one on each side, one below. Placement 2 is the check's.
+        assert!(c.set_holes(vec![Hole { row: 2, col: 3, rows: 2, cols: 4 }]));
+        let cut = place(&mut c);
+        let pieces = [
+            "\x1b[1;1H\x1b_Ga=p,i=1,p=1,x=0,y=0,w=80,h=20,c=10,r=2,C=1,q=1\x1b\\",
+            "\x1b[3;1H\x1b_Ga=p,i=1,p=3,x=0,y=20,w=24,h=20,c=3,r=2,C=1,q=2\x1b\\",
+            "\x1b[3;8H\x1b_Ga=p,i=1,p=4,x=56,y=20,w=24,h=20,c=3,r=2,C=1,q=2\x1b\\",
+            "\x1b[5;1H\x1b_Ga=p,i=1,p=5,x=0,y=40,w=80,h=60,c=10,r=6,C=1,q=2\x1b\\",
+        ];
+        assert_eq!(cut, pieces.concat());
+        assert_eq!(c.placed(), [1]);
+        // A hole at the page's edge leaves fewer pieces, and the ones no longer used go.
+        assert!(c.set_holes(vec![Hole { row: 0, col: 0, rows: 4, cols: 20 }]));
+        let out = place(&mut c);
+        assert!(out.starts_with("\x1b[5;1H\x1b_Ga=p,i=1,p=1,x=0,y=40,w=80,h=60,c=10,r=6,"), "{out:?}");
+        assert!(["p=3,", "p=4,", "p=5,"].iter().all(|p| out.contains(&format!("a=d,d=i,i=1,{p}"))) && !out.contains("a=d,d=i,i=1,p=1,"), "{out:?}");
+        // Covered whole, the image leaves the screen and stays held; uncovered, it is whole again.
+        assert!(c.set_holes(vec![Hole { row: 0, col: 0, rows: 50, cols: 50 }]));
+        let out = place(&mut c);
+        assert_eq!(out, "\x1b_Ga=d,d=i,i=1,p=1,q=2\x1b\\");
+        assert!(c.placed().is_empty() && c.is_resident(0));
+        assert!(c.set_holes(vec![]));
+        assert_eq!(place(&mut c), whole);
+    }
+
+    #[test]
+    fn a_tile_in_pieces_that_scrolls_out_takes_every_piece_off() {
+        let mut c = cache(false);
+        upload(&mut c, 0, &[], 0);
+        c.set_holes(vec![Hole { row: 2, col: 3, rows: 2, cols: 4 }]);
+        let mut out = String::new();
+        c.place(&c.visible(&view(0)), &view(0), &mut out);
+        out.clear();
+        c.place(&c.visible(&view(200)), &view(200), &mut out);
+        assert!(c.placed().is_empty());
+        assert!(["p=1,", "p=3,", "p=4,", "p=5,"].iter().all(|p| out.contains(&format!("a=d,d=i,i=1,{p}"))), "{out:?}");
+    }
+
+    #[test]
     fn an_origin_and_a_z_base_move_every_placement() {
         let drawn = |origin: Option<((u32, u32), i32)>| {
             let mut c = cache(true);
@@ -565,7 +694,7 @@ mod tests {
                 upload(&mut c, i, &[], 0);
             }
             for sp in 3..3 + 32 * ch {
-                let v = View { scroll_px: sp, bottom: sp + 8 * ch, cell_h: ch, col: 0, cols: 10, width: 1 };
+                let v = View { scroll_px: sp, bottom: sp + 8 * ch, cell_h: ch, cell_w: 1, col: 0, cols: 10, width: 1 };
                 let mut out = String::new();
                 c.place(&c.visible(&v), &v, &mut out);
                 let mut drawn = vec![];

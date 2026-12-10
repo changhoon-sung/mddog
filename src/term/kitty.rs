@@ -228,12 +228,19 @@ pub struct Place {
 }
 
 pub fn place(out: &mut String, p: &Place) {
-    let _ = write!(out, "\x1b[{};{}H\x1b_Ga=p,i={},p=1,x=0,y={},w={},h={},c={},r={},C=1,", p.row + 1, p.col + 1, p.id, p.y, p.width, p.height, p.cols, p.rows);
+    place_part(out, p, 1, 0);
+}
+
+/// Places a part of image `p.id` that starts `x` pixels from its left edge, as placement `part` of the image, so
+/// one image can show in several pieces. Placement 2 is `check`'s.
+pub fn place_part(out: &mut String, p: &Place, part: u32, x: u32) {
+    let _ = write!(out, "\x1b[{};{}H\x1b_Ga=p,i={},p={part},x={x},y={},w={},h={},c={},r={},C=1,", p.row + 1, p.col + 1, p.id, p.y, p.width, p.height, p.cols, p.rows);
     if p.z != 0 {
         let _ = write!(out, "z={},", p.z);
     }
-    // Errors only, so a placement of an image the terminal dropped answers ENOENT.
-    out.push_str("q=1\x1b\\");
+    // Errors only, so a placement of an image the terminal dropped answers ENOENT. Only the first part asks: one
+    // dropped image is one answer.
+    out.push_str(if part == 1 { "q=1\x1b\\" } else { "q=2\x1b\\" });
 }
 
 /// The image a graphics reply says is missing, from the `ENOENT` a terminal answers a placement of an image it
@@ -256,7 +263,11 @@ pub fn check(out: &mut String, id: u32, (row, col): (u32, u32)) {
 }
 
 pub fn unplace(out: &mut String, id: u32) {
-    let _ = write!(out, "\x1b_Ga=d,d=i,i={id},p=1,q=2\x1b\\");
+    unplace_part(out, id, 1);
+}
+
+pub fn unplace_part(out: &mut String, id: u32, part: u32) {
+    let _ = write!(out, "\x1b_Ga=d,d=i,i={id},p={part},q=2\x1b\\");
 }
 
 pub fn free(out: &mut String, id: u32) {
@@ -322,6 +333,12 @@ mod tests {
         s.clear();
         place(&mut s, &Place { id: 8, row: 2, col: 0, y: 0, width: 1292, height: 76, cols: 68, rows: 2, z: 1 });
         assert_eq!(s, "\x1b[3;1H\x1b_Ga=p,i=8,p=1,x=0,y=0,w=1292,h=76,c=68,r=2,C=1,z=1,q=1\x1b\\");
+        s.clear();
+        place_part(&mut s, &Place { id: 8, row: 2, col: 40, y: 0, width: 532, height: 76, cols: 28, rows: 2, z: 0 }, 3, 760);
+        assert_eq!(s, "\x1b[3;41H\x1b_Ga=p,i=8,p=3,x=760,y=0,w=532,h=76,c=28,r=2,C=1,q=2\x1b\\");
+        s.clear();
+        unplace_part(&mut s, 8, 3);
+        assert_eq!(s, "\x1b_Ga=d,d=i,i=8,p=3,q=2\x1b\\");
     }
 
     #[test]

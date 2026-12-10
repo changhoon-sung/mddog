@@ -1926,7 +1926,7 @@ impl Viewer {
 
     fn view(&self) -> View {
         let scroll_px = self.shown_px();
-        View { scroll_px, bottom: scroll_px + self.view_px(), cell_h: self.cell_h, col: self.img_col, cols: self.img_cols, width: u32::from(self.img_cols) * self.cell_w }
+        View { scroll_px, bottom: scroll_px + self.view_px(), cell_h: self.cell_h, cell_w: self.cell_w, col: self.img_col, cols: self.img_cols, width: u32::from(self.img_cols) * self.cell_w }
     }
 
     fn show(&mut self) {
