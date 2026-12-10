@@ -2,5 +2,6 @@
 //! `viewer::Session` in a Neovim window, as `viewer::view` hosts one in a terminal.
 
 pub mod grid;
+pub mod keys;
 pub mod msgpack;
 pub mod rpc;
