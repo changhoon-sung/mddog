@@ -9,6 +9,7 @@ use super::app::{self, Action, App, Heading, OnClick};
 use super::cache::{Batch, Cache, Pixels, View};
 use super::chrome::{self, Chrome};
 use super::clipboard;
+use super::ink::{self, Ink};
 use super::keys::Cmd;
 use super::link::{self, Link};
 use super::loading::Loader;
@@ -1967,11 +1968,13 @@ impl Viewer {
             drop(loader);
             let mut out = frees;
             self.cache.free_all(&mut out);
-            self.draw_links(&mut out, false);
+            let mut text = Vec::new();
+            self.draw_links(&mut text, false);
             self.app.fit_help(chrome::help_max(self.size.cols, self.size.rows, &self.app.keys));
-            chrome::help(&mut out, self.size.cols, self.size.rows, self.app.help_top, &self.theme.palette, &self.app.keys);
+            chrome::help(&mut text, self.size.cols, self.size.rows, self.app.help_top, &self.theme.palette, &self.app.keys);
             self.needs_clear = true;
-            self.chrome().draw(&mut out);
+            self.chrome().draw(&mut text);
+            out.push_str(&ink::sgr(&text));
             if self.probe.sync {
                 out.push_str(term::SYNC_END);
             }
@@ -1984,7 +1987,9 @@ impl Viewer {
         {
             let mut out = frees;
             self.cache.free_all(&mut out);
-            Self::unlink_all(&mut out, &mut self.linked);
+            let mut text = Vec::new();
+            Self::unlink_all(&mut text, &mut self.linked);
+            out.push_str(&ink::sgr(&text));
             let t = Instant::now();
             p.draw(&mut out, self.size.cols, self.size.rows, std::time::SystemTime::now(), &self.shown.theme().palette);
             self.place_preview(&mut out);
@@ -2024,8 +2029,10 @@ impl Viewer {
         self.tty.write(&bytes);
         let mut out = String::new();
         self.cache.place(&vis, &v, &mut out);
-        self.draw_links(&mut out, true);
-        self.chrome().draw(&mut out);
+        let mut text = Vec::new();
+        self.draw_links(&mut text, true);
+        self.chrome().draw(&mut text);
+        out.push_str(&ink::sgr(&text));
         if self.probe.sync {
             out.push_str(term::SYNC_END);
         }
@@ -2060,7 +2067,7 @@ impl Viewer {
     }
 
     /// Writes the OSC 8 cells under the links in view, with `open_links = "terminal"`, and takes back the last frame's.
-    fn draw_links(&mut self, out: &mut String, page: bool) {
+    fn draw_links(&mut self, out: &mut Vec<Ink>, page: bool) {
         let next = if page && link::by_terminal() && !self.app.expanded && self.links_due.is_none() {
             let (top, height) = self.view_css();
             let cells = link_cells(&self.engine.link_boxes(top, height), &self.grid(), self.img_cols, self.viewport_rows() as u16);
@@ -2071,13 +2078,13 @@ impl Viewer {
         if next == self.linked {
             return;
         }
-        out.push_str(&self.theme.palette.reset());
+        out.push(Ink::Reset(self.theme.palette.bg));
         Self::unlink_all(out, &mut self.linked);
         if self.links_on_hover() && !next.is_empty() {
-            out.push_str(&crate::theme::underline(self.theme.palette.bg));
+            out.push(Ink::Underline(self.theme.palette.bg));
         }
         for c in &next {
-            term::hyperlink(out, (c.row, c.col), c.n, c.id as usize, &c.url);
+            out.extend([Ink::At(c.row - 1, c.col - 1), Ink::Link { n: c.n, id: c.id as usize, url: c.url.clone() }]);
         }
         self.linked = next;
     }
@@ -2102,13 +2109,12 @@ impl Viewer {
         if self.app.help || self.listing || self.loader.is_some() {
             return;
         }
-        let mut out = String::new();
-        self.draw_links(&mut out, true);
-        if out.is_empty() {
+        let mut text = Vec::new();
+        self.draw_links(&mut text, true);
+        if text.is_empty() {
             return;
         }
-        out.insert_str(0, "\x1b7");
-        out.push_str("\x1b8");
+        let mut out = format!("\x1b7{}\x1b8", ink::sgr(&text));
         if self.probe.sync {
             out.insert_str(0, term::SYNC_BEGIN);
             out.push_str(term::SYNC_END);
@@ -2117,9 +2123,9 @@ impl Viewer {
         self.tty.flush();
     }
 
-    fn unlink_all(out: &mut String, linked: &mut Vec<LinkCell>) {
+    fn unlink_all(out: &mut Vec<Ink>, linked: &mut Vec<LinkCell>) {
         for c in linked.drain(..) {
-            term::unlink(out, (c.row, c.col), c.n);
+            out.extend([Ink::At(c.row - 1, c.col - 1), Ink::Blank(c.n)]);
         }
     }
 
@@ -2138,9 +2144,9 @@ impl Viewer {
         if self.listing {
             return;
         }
-        let mut out = String::new();
-        self.chrome().draw(&mut out);
-        self.tty.write(out.as_bytes());
+        let mut text = Vec::new();
+        self.chrome().draw(&mut text);
+        self.tty.write(ink::sgr(&text).as_bytes());
         self.tty.flush();
     }
 

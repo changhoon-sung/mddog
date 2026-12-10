@@ -2,6 +2,7 @@ pub mod app;
 pub mod cache;
 pub mod chrome;
 mod clipboard;
+pub mod ink;
 pub mod keys;
 mod labels;
 mod link;

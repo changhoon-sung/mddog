@@ -579,11 +579,11 @@ pub fn title(text: &str) -> String {
     format!("\x1b]2;{}\x1b\\", printable(text))
 }
 
-/// `n` spaces at a cell that the terminal opens as `url` (OSC 8), with `id` joining a link's cells across rows.
+/// `n` spaces from the cursor that the terminal opens as `url` (OSC 8), with `id` joining a link's cells across rows.
 /// Bytes outside printable ASCII are percent-encoded, so a link in a file can't end the sequence.
-pub fn hyperlink(out: &mut String, (row, col): (u16, u16), n: u16, id: usize, url: &str) {
+pub fn hyperlink(out: &mut String, n: u16, id: usize, url: &str) {
     use std::fmt::Write;
-    let _ = write!(out, "\x1b[{row};{col}H\x1b]8;id=mddog-{id};");
+    let _ = write!(out, "\x1b]8;id=mddog-{id};");
     for b in url.bytes() {
         if (0x21..0x7f).contains(&b) {
             out.push(char::from(b));
@@ -594,13 +594,6 @@ pub fn hyperlink(out: &mut String, (row, col): (u16, u16), n: u16, id: usize, ur
     out.push_str("\x1b\\");
     out.extend(std::iter::repeat_n(' ', usize::from(n)));
     out.push_str("\x1b]8;;\x1b\\");
-}
-
-/// `n` plain spaces at a cell, taking back a link `hyperlink` wrote there.
-pub fn unlink(out: &mut String, (row, col): (u16, u16), n: u16) {
-    use std::fmt::Write;
-    let _ = write!(out, "\x1b[{row};{col}H");
-    out.extend(std::iter::repeat_n(' ', usize::from(n)));
 }
 
 pub fn on_panic_restore(saved: Option<libc::termios>, title: bool) {
@@ -995,11 +988,8 @@ mod tests {
     #[test]
     fn a_hyperlink_wraps_spaces_and_encodes_what_could_end_it() {
         let mut out = String::new();
-        hyperlink(&mut out, (3, 5), 2, 7, "https://x.test/a b\x1b\\\u{7}é");
-        assert_eq!(out, "\x1b[3;5H\x1b]8;id=mddog-7;https://x.test/a%20b%1B\\%07%C3%A9\x1b\\  \x1b]8;;\x1b\\");
-        let mut out = String::new();
-        unlink(&mut out, (3, 5), 2);
-        assert_eq!(out, "\x1b[3;5H  ");
+        hyperlink(&mut out, 2, 7, "https://x.test/a b\x1b\\\u{7}é");
+        assert_eq!(out, "\x1b]8;id=mddog-7;https://x.test/a%20b%1B\\%07%C3%A9\x1b\\  \x1b]8;;\x1b\\");
     }
 
     #[test]
