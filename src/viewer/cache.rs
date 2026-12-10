@@ -285,6 +285,20 @@ impl Cache {
         changed
     }
 
+    /// The terminal dropped every image, as a clear of the screen does in some terminals: they all go again, under
+    /// the same limit.
+    pub fn forget_all(&mut self) {
+        for t in &mut self.tiles {
+            t.release();
+            t.stale.clear();
+        }
+        self.doomed.clear();
+        self.placed.clear();
+        self.pieces.clear();
+        self.resident = 0;
+        self.checking = false;
+    }
+
     pub fn free_all(&mut self, out: &mut String) {
         for t in &mut self.tiles {
             for id in t.release().0 {
@@ -587,6 +601,19 @@ mod tests {
         upload(&mut c, 1, &[0], 0);
         assert!(!c.lost(2, &[0, 1], 1));
         assert!(!c.is_resident(1) && c.resident() == 440);
+    }
+
+    #[test]
+    fn a_cleared_screen_sends_every_tile_again_under_the_same_limit() {
+        let mut c = cache(false);
+        upload(&mut c, 0, &[], 0);
+        let mut out = String::new();
+        c.place(&c.visible(&view(0)), &view(0), &mut out);
+        c.forget_all();
+        assert!(!c.is_resident(0) && c.resident() == 0 && c.placed().is_empty());
+        assert!(c.fits(&[0, 1], 1));
+        upload(&mut c, 0, &[], 0);
+        assert!(c.is_resident(0) && c.resident() > 0);
     }
 
     #[test]

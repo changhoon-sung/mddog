@@ -46,7 +46,7 @@ The command line. It parses the options, checks the file before it takes the ter
 
 `config` reads the optional `config.toml` at startup, and `config::reload` reads it again on `r` or SIGUSR1. Each read is leaked and put in a `RwLock`, so `config::get()` still hands out a `&'static Config`, and a reload that fails leaves the old one. Other code reads it with `config::get()`, at the moment it needs a value, so most keys apply on the next use. An unknown key is ignored and kept in `Config::unknown`. An unknown name for a choice, such as `callouts`, or for a built-in theme falls back to the default and is kept in `Config::unknown_values`. The viewer names both in a notice once the page's status row is free. A wrong type, a bad number, or a missing theme file stops the run with an error that names the file, line, and key. `--headless` stays silent, since the plugin reads any stderr line as an error. `config.example.toml` lists every key. `config::save` writes a `theme` value back to `config.toml`. The viewer keeps the `window_title` setting it started with, since it saved the terminal's title at startup and must restore it on quit.
 
-`appearance::Shown` decides which theme is on screen: the config's light and dark themes, a theme the theme list (T) puts over them, and for a pair, the terminal's light or dark answer, else the system setting, else light, on both platforms. `Viewer` owns one and headless mode owns another. Each passes the resolved theme down to the engine, the skeleton, the file list, and the previews. `appearance` also reads the system's light or dark setting.
+`appearance::Shown` decides which theme is on screen: the config's light and dark themes, a theme the theme list (T) puts over them, and for a pair, the terminal's light or dark answer, else the system setting, else light, on both platforms. `Session` owns one and headless mode owns another. Each passes the resolved theme down to the engine, the skeleton, the file list, and the previews. `appearance` also reads the system's light or dark setting.
 
 `theme` reads theme files. `TOKENS` is the one list of tokens and their kinds. The built-in themes are `assets/themes/*.css`, embedded in the binary and listed in `BUILTIN`. A theme file uses CSS syntax but is not a style sheet: only `:root` rules with known tokens are allowed. A theme can name a base theme and take the tokens it leaves out from that base. `theme::Theme` holds the resolved tokens and the `Palette` for the parts drawn in terminal cells.
 
@@ -89,9 +89,11 @@ The renderer. It turns Markdown into pixels and knows nothing about terminals. I
 
 The interactive viewer and the file list.
 
-- `view.rs`: `Viewer`, the viewer itself. It runs the event loop, owns the `Engine`, writes to the terminal, and carries out the actions that `App` returns. `Viewer::show` is the one path that draws the page.
+- `session.rs`: `Session`, the page without a terminal. It owns the `Engine`, `App` and the tile cache, carries out the actions that `App` returns, and handles mouse, hover and selection. It writes nothing: each call queues `Out`s (Kitty bytes, text, frame bounds, and `Effect`s such as copy, open a link, quit), and the host takes them with `take_out`. It asks its host's `Screen` for the size, cell size and scale. `Session::show` is the one path that draws the page.
+- `view.rs`: `Viewer`, the terminal host. It runs the event loop, owns the tty, the file watcher, the loading skeleton and the file list, writes a `Session`'s `Out`s to the terminal, and carries out its `Effect`s. `TtyScreen` is its `Screen`.
 - `app.rs`: `App`, the state machine that turns a key or mouse event into `Action`s (scroll, glide, search, contents, history).
-- `chrome.rs` and `keys.rs`: the status row, the contents sidebar, and the `?` screen, drawn as terminal text from `App`. `keys.rs` is the one list of keys that the `?` screen shows, and a test in `app.rs` fails when a key it lists does nothing.
+- `chrome.rs` and `keys.rs`: the status row, the contents sidebar, and the `?` screen, drawn as `Ink` from `App`. `keys.rs` is the one list of keys that the `?` screen shows, and a test in `app.rs` fails when a key it lists does nothing.
+- `ink.rs`: `Ink`, text as cells and colors (moves, colors, text, link cells, the cursor) rather than escape sequences. `ink::sgr` writes it for a terminal.
 - `cache.rs`: `Cache`, the tiles the terminal holds: their ids, the bytes they use, which to free, and the bands used under herdr and Rex.
 - `position.rs`: keeps the view on the same content when the page is laid out again.
 - `loading.rs`: the skeleton that shows while a slow file loads.
@@ -102,9 +104,11 @@ The interactive viewer and the file list.
 
 **Architecture invariant:** `app.rs` holds no terminal or engine state. Besides the viewer's own pure modules (`labels`, `themes`), it depends only on `term::Key`. So it is tested row by row against `docs/behavior.md` without a terminal. `chrome.rs` is pure in the same way.
 
-**Architecture invariant:** only `App` changes `App`'s fields. `Viewer` reads them, and tells `App` what happened through its methods, such as `collapse`, `file_lost`, and `relocate_matches`.
+**Architecture invariant:** only `App` changes `App`'s fields. `Session` reads them, and tells `App` what happened through its methods, such as `collapse`, `file_lost`, and `relocate_matches`.
 
-**Architecture invariant:** `cache.rs` does not write to the terminal. `Viewer` passes it a function that draws a tile, so its tests use a fake.
+**Architecture invariant:** `cache.rs` does not write to the terminal. `Session` passes it a function that draws a tile, so its tests use a fake.
+
+**Architecture invariant:** `session.rs` touches no tty and runs no process (it reads the page's files and draws tiles into shared memory). What it draws and what it asks for leave it as `Out`s, in order, and a host writes one frame (`FrameBegin` to `FrameEnd`) in one write. Placements are relative to an origin and a z base that the host sets with `set_origin`; the terminal host keeps (0, 0) and 0. So the same page logic can run under another host.
 
 **Architecture invariant:** the viewer never passes a local path to the system `open` command. A cloned repo could link to an app or a `.command` file. A link to a local Markdown file opens inside mddog, and only when the file is inside the repo (else the home folder, else the folder of the file shown).
 
