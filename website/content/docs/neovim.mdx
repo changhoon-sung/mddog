@@ -1,0 +1,107 @@
+---
+title: Neovim
+description: Preview the Markdown file you're editing in Neovim with mddog in a split beside it.
+---
+
+## Why mddog can't run inside Neovim natively
+
+- The built-in Neovim terminal doesn't support images, which mddog requires
+- A buffer holds only text. Neovim 0.13 adds `vim.ui.img`, but it's still experimental and not recommended for actual use. It also places an image at a fixed screen row and column, not in a window, so a plugin would have to redraw every image on each layout change and rebuild mddog's keys, search, and links in Lua
+
+## Workaround
+
+As a workaround, the `:Mddog` command below opens the buffer's file in mddog in a split beside Neovim, using your terminal or multiplexer's own splits.
+
+### Install
+
+1. [Install mddog](/docs#install)
+2. Save this as `~/.config/nvim/plugin/mddog.lua`:
+
+   ```lua
+   local function run(cmd)
+     local result = vim.system(cmd, { text = true }):wait()
+     if result.code ~= 0 then
+       error(result.stderr ~= '' and result.stderr or (cmd[1] .. ' failed'), 0)
+     end
+     return result.stdout
+   end
+
+   local function applescript_string(s)
+     return '"' .. s:gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
+   end
+
+   local function open_split(file)
+     local env = vim.env
+     local mac = vim.fn.has('mac') == 1
+     local mdd = 'mdd ' .. vim.fn.shellescape(file)
+     if env.TMUX then
+       run({ 'tmux', 'split-window', '-h', '-d', 'mdd', file })
+     elseif env.HERDR_PANE_ID then
+       local out = run({ 'herdr', 'pane', 'split', '--current', '--direction', 'right', '--no-focus' })
+       run({ 'herdr', 'pane', 'run', vim.json.decode(out).result.pane.pane_id, mdd })
+     elseif env.REX_BLOCK then
+       run({ 'rex', 'split', '-b', env.REX_BLOCK, '--split=right', '--focus=false', '--', 'mdd', file })
+     elseif env.KITTY_WINDOW_ID then
+       run({ 'kitten', '@', 'launch', '--location=vsplit', '--keep-focus', 'mdd', file })
+     elseif env.WEZTERM_PANE then
+       run({ 'wezterm', 'cli', 'split-pane', '--right', '--', 'mdd', file })
+       run({ 'wezterm', 'cli', 'activate-pane', '--pane-id', env.WEZTERM_PANE })
+     elseif mac and env.TERM_PROGRAM == 'ghostty' then
+       run({ 'osascript', '-e', ([[
+   tell application "Ghostty"
+     set t to focused terminal of selected tab of front window
+     set c to new surface configuration
+     set command of c to %s
+     split t direction right with configuration c
+     focus t
+   end tell]]):format(applescript_string(mdd)) })
+     elseif mac and env.TERM_PROGRAM == 'iTerm.app' then
+       run({ 'osascript', '-e', ([[
+   tell application "iTerm2"
+     set s to current session of current window
+     tell s to split vertically with default profile command %s
+     tell s to select
+   end tell]]):format(applescript_string(mdd)) })
+     else
+       error('run Neovim inside tmux, Herdr, Rex, kitty, WezTerm, Ghostty or iTerm2', 0)
+     end
+   end
+
+   vim.api.nvim_create_user_command('Mddog', function()
+     local file = vim.api.nvim_buf_get_name(0)
+     if file == '' then
+       return vim.notify('Mddog: save the buffer to a file first', vim.log.levels.WARN)
+     end
+     vim.cmd('silent! update')
+     local ok, err = pcall(open_split, file)
+     if not ok then
+       vim.notify('Mddog: ' .. err, vim.log.levels.ERROR)
+     end
+   end, {})
+
+   vim.keymap.set('n', '<leader>mp', '<cmd>Mddog<cr>', { desc = 'Preview in mddog' })
+   ```
+
+3. In kitty, also add `allow_remote_control yes` to `kitty.conf` and restart kitty, so the command can open a split
+4. In Ghostty or iTerm2 on macOS, the first `:Mddog` asks for permission to control the app. Click **Allow**
+
+### Usage
+
+- In a Markdown buffer, run `:Mddog` or press `<leader>mp`. The page opens in a split to the right, and the cursor stays in Neovim
+- Each time you save, the page [reloads](/docs/reload-and-edit) to show your changes
+- Press `q` in the page to close it
+
+To see changes without saving by hand, add this to the same file. It saves Markdown buffers when you leave insert mode or change text in normal mode:
+
+```lua
+vim.api.nvim_create_autocmd({ 'InsertLeave', 'TextChanged' }, {
+  pattern = { '*.md', '*.markdown' },
+  command = 'silent! update',
+})
+```
+
+### Limitations
+
+- Konsole, and Ghostty on Linux, can't open a split from a command. Run Neovim inside tmux there, or add a branch for your own setup to `open_split`
+- The page doesn't scroll with the cursor in Neovim. Scroll it on its own, or use the [table of contents](/docs/table-of-contents) to jump to a section
+- Each `:Mddog` opens a new split, even if one is open already
