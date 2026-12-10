@@ -134,6 +134,27 @@ The terminal layer. `term/mod.rs` sets raw mode on `/dev/tty`, probes the termin
 
 Small helpers. `watch` watches a file's folder, so a save done as write-then-rename still counts. `editor` runs `$EDITOR`. `error` turns an I/O error into a short message. `tmp` names and writes private temp files, and reads a temp name's pid back. `sweep` removes temp files that crashed or killed runs left behind, and prunes the remote image cache. `trace` writes the debug log that `MDDOG_TRACE` turns on. `resume` builds the OSC 7577 reports that tell the terminal how to reopen the file or file list shown, and holds the token `main` takes from the environment.
 
+### `src/nvim/` and `lua/mddog/`, `plugin/mddog.lua`
+
+The viewer in a Neovim window (Neovim 0.12). The Lua plugin starts `mdd --nvim` as an RPC job for each preview, and `nvim::host` hosts a `Session` there, as `viewer::view` hosts one in a terminal. The plugin passes on Neovim's events: the window's place and size, the source buffer's text and top line, the keys pressed in the preview, floats and tabs over it, its redraws, and the terminal's replies (`TermResponse`). The host sends Kitty commands to the terminal itself with `nvim_ui_send`, offset to the window and wrapped in `ESC 7`/`ESC 8`. It hands the window's text to the plugin as lines and highlights (`nvim::grid`, from the session's `Ink`), and asks it to do the `Effect`s in Neovim's way.
+
+- `host.rs`: the event loop. It probes the terminal with `term::Asking` through `TermResponse`, reads the cell size from the TUI's tty (`term::cell_px_of`) unless the plugin sets one, and refuses the same terminals as the terminal host (`view::refusal`, `view::refusal_after`).
+- `grid.rs`: `Ink` laid out as the preview buffer's lines, highlight groups and link extmarks.
+- `keys.rs`: the keys the preview maps, in Neovim's notation, and their viewer keys.
+- `msgpack.rs` and `rpc.rs`: msgpack-rpc, for the host and for `tests/nvim.rs`.
+
+Tiles go at z -2 and bands at -1: under text and over cell backgrounds, so Neovim's messages stay readable over the page. A float's background would sit under the page, so the plugin names the cells that floats, the completion menu or another tab cover (`cover`), and the cache places each image in pieces around them (`Cache::set_holes`), as extra placements of the same image. A clear of the screen drops every image in some terminals, and Neovim clears without telling the host. Placements answer `ENOENT` then, and the host sends every tile again (`Session::all_gone`), unless that keeps happening, which means a quota (`Session::gone`).
+
+Scrolling goes both ways. The source window's top line moves the page (`Session::follow_source`). When the page moves for a key or the mouse in the preview, the host asks the plugin to scroll the source window to the page's top line (`scroll_source`). The plugin moves only the window's view, never its cursor, so the window goes only as far as keeps the cursor on the screen, and it doesn't send that scroll back. A link to another Markdown file opens in the source window, and its preview takes the new buffer (`retarget`) rather than opening a second one. The page lands on the link's heading, and the plugin puts the cursor there (`land`).
+
+Keys pressed in the preview are buffer mappings, except where Neovim's own win: the user's and plugins' mappings, the leader, `:` and `<C-w>`. Neovim's default mappings don't count. While the viewer's prompt is open, every key typed goes to it past the mappings (`typed`). Mouse keys are global mappings, routed to the preview under the pointer whether it has focus or not, and a drag to the window it started in.
+
+**Architecture invariant:** a preview lives exactly as long as its page buffer stays in its window. A buffer put in the page's window (a picker's `:edit`, `:bnext`) goes on to the source's window, which opens if the page is alone, and the page comes back to its window. However the page ends (its window closed, its buffer deleted, its source gone, a file other than Markdown in the source's window (with the page alone, a file in a new window beside it takes that role), Neovim quitting, or `mdd` exiting or killed), the plugin ends the preview, and nothing `mdd` sent stays on the screen. Each `mdd --nvim` takes its image ids from one block of its own (`kitty::id_block`) and names the block to the plugin before its first image (`ids`). On `stop` it frees what it knows plus the block, and the plugin frees the block again when the process ends or Neovim quits. A window keeps its own options through all this, though Neovim gives a buffer the options of the window it was last in.
+
+**Architecture invariant:** the plugin holds no viewer state. Each preview's state lives in its `mdd --nvim`. The plugin keeps only what routes Neovim's input (whether the prompt is open, and which preview a drag started in) and what ends a preview: its id block, and one timer that stops an `mdd` that hasn't quit 2 s after `stop`. The only bytes it writes to the terminal itself are the block's free.
+
+**API boundary:** the notifications the plugin sends (`start`, `term`, `resize`, `text`, `key`, `typed`, `source`, `retarget`, `cover`, `redrawn`, `stop`) and the calls the host makes to `require('mddog')._rust` (`ids` first, then `keys`, `draw`, and the rest). The plugin and `mdd` ship together in this repo.
+
 ### `src/lib.rs`
 
 The crate root. Every module is `pub` but `#[doc(hidden)]`. The library exists only so that `main.rs` and the tests in `tests/` can reach the modules.
